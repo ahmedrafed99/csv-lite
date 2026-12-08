@@ -1,0 +1,524 @@
+const vscode = acquireVsCodeApi();
+const $ = id => document.getElementById(id);
+const scroller = $('scroller'), head = $('head'), body = $('body');
+const search = $('search'), info = $('info'), cellBar = $('cell');
+const filterRow = $('filters'), clearButton = $('clear');
+const resetButton = $('reset');
+
+const ROW = 24;            // row height in px, must match viewer.css
+const MAX_HEIGHT = 15e6;   // browsers cap element height; scale scrolling past this
+
+const state = Object.assign({ q: '', f: {}, order: [], col: -1, dir: 1, top: 0, left: 0 }, vscode.getState());
+let header = [], rows = [], view = [], widths = [], numWidth = 50;
+let selected = null;
+let marks = { all: [], cols: {} }; // what to highlight
+
+// Lower-case and drop accents, so "creme" finds "Crème".
+const fold = s => /^[\x00-\x7f]*$/.test(s) ? s.toLowerCase()
+  : s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+// Split a query into one pattern per word; all must be found, in any order.
+// "quoted words" stay together. A size such as 30ml also finds "30 ml", but not "130ml".
+function toTerms(query) {
+  const text = fold(query).replace(/(\d)\s+(ml|cl|mg|mcg|kg|gr|g|l)(?![a-z0-9])/g, '$1$2');
+  const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return [...text.matchAll(/"([^"]*)"?|[^\s"]+/g)]
+    .map(m => {
+      const size = m[1] === undefined && m[0].match(/^(\d+(?:[.,]\d+)?)(ml|cl|mg|mcg|kg|gr|g|l)$/);
+      if (size) {
+        const number = size[1].replace(/[.,]/, '[.,]');
+        return new RegExp(`(?<![\\d.,])${number} *${size[2]}(?![a-z])`, 'g');
+      }
+      const word = m[1] === undefined ? m[0] : m[1];
+      return word && new RegExp(escape(word), 'g');
+    })
+    .filter(Boolean);
+}
+
+const hasAll = (folded, terms) => terms.every(t => folded.search(t) !== -1);
+
+// Parse a column filter into a cell test and what to highlight in matching cells.
+function parseFilter(text) {
+  const m = text.match(/^(>=|<=|>|<)\s*(-?\d+(?:[.,]\d+)?)$/);
+  if (m) {
+    const n = Number(m[2].replace(',', '.'));
+    const compare = { '>': v => v > n, '<': v => v < n, '>=': v => v >= n, '<=': v => v <= n }[m[1]];
+    return { test: v => v !== '' && !isNaN(v) && compare(Number(v)), mark: { whole: true } };
+  }
+  if (text === '!=') return { test: v => v !== '' };
+  if (text[0] === '=') {
+    const q = fold(text.slice(1));
+    return { test: v => fold(v) === q, mark: { whole: true } };
+  }
+  if (text[0] === '!') {
+    const q = fold(text.slice(1));
+    return { test: v => !q || !fold(v).includes(q) };
+  }
+  const terms = toTerms(text);
+  return { test: v => hasAll(fold(v), terms), mark: { terms } };
+}
+
+// [start, end] positions in the original string where any of the terms occurs.
+function find(value, terms) {
+  let folded = '';
+  const at = []; // folded position -> original position
+  for (let i = 0; i < value.length;) {
+    const ch = String.fromCodePoint(value.codePointAt(i));
+    const f = fold(ch);
+    for (let k = 0; k < f.length; k++) at.push(i);
+    folded += f;
+    i += ch.length;
+  }
+  at.push(value.length);
+  const found = [];
+  for (const term of terms) {
+    for (const { index, 0: hit } of folded.matchAll(term)) {
+      const end = index + hit.length;
+      found.push([at[index], Math.max(at[end], at[end - 1] + 1)]);
+    }
+  }
+  return found;
+}
+
+// Fill an element with a cell value, wrapping matches in <mark>.
+// "fit" is how many characters are visible; a match past that is scrolled into view.
+function paint(el, value, c, fit) {
+  const own = marks.cols[c];
+  let found = [];
+  if (value) {
+    if (own && own.whole) found.push([0, value.length]);
+    const terms = [...(own && own.terms || []), ...marks.all];
+    if (terms.length) found.push(...find(value, terms));
+  }
+  if (!found.length) { el.textContent = value; return; }
+  found.sort((a, b) => a[0] - b[0]);
+  let pos = 0;
+  if (fit && found[0][1] > fit) {
+    pos = Math.max(0, found[0][0] - 6);
+    el.textContent = '…';
+  } else {
+    el.textContent = '';
+  }
+  for (const [start, end] of found) {
+    if (end <= pos) continue;
+    const from = Math.max(start, pos);
+    const mark = document.createElement('mark');
+    mark.textContent = value.slice(from, end);
+    el.append(value.slice(pos, from), mark);
+    pos = end;
+  }
+  el.append(value.slice(pos));
+}
+
+function showCell() {
+  if (!selected) { cellBar.textContent = ''; return; }
+  const { r, c } = selected;
+  const value = document.createElement('span');
+  paint(value, rows[r][c] || '', c);
+  cellBar.replaceChildren(header[c] + ': ', value);
+}
+
+function detectDelimiter(text) {
+  const counts = { ',': 0, ';': 0, '\t': 0, '|': 0 };
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') quoted = !quoted;
+    else if (!quoted && c === '\n') break;
+    else if (!quoted && c in counts) counts[c]++;
+  }
+  return Object.keys(counts).reduce((a, b) => counts[b] > counts[a] ? b : a);
+}
+
+// RFC 4180: quoted fields may contain delimiters, newlines and "" escapes.
+function parse(text, delim) {
+  const out = [];
+  let row = [], i = 0;
+  const n = text.length;
+  while (i < n) {
+    let field = '';
+    if (text[i] === '"') {
+      i++;
+      while (i < n) {
+        const q = text.indexOf('"', i);
+        if (q === -1) { field += text.slice(i); i = n; break; }
+        field += text.slice(i, q);
+        i = q + 1;
+        if (text[i] !== '"') break;
+        field += '"';
+        i++;
+      }
+    }
+    const start = i;
+    while (i < n && text[i] !== delim && text[i] !== '\n' && text[i] !== '\r') i++;
+    field += text.slice(start, i);
+    row.push(field);
+    if (text[i] === delim) {
+      i++;
+      if (i === n) row.push('');
+      else continue;
+    } else {
+      if (text[i] === '\r') i++;
+      if (text[i] === '\n') i++;
+    }
+    if (row.length > 1 || row[0] !== '') out.push(row);
+    row = [];
+  }
+  if (row.length) out.push(row);
+  return out;
+}
+
+function decode(bytes) {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+  catch { return new TextDecoder('windows-1252').decode(bytes); } // Excel exports
+}
+
+function load(bytes, tsv, orders = {}) {
+  const text = decode(bytes);
+  const all = parse(text, tsv ? '\t' : detectDelimiter(text));
+  header = all.shift() || [];
+  rows = all;
+  let cols = header.length;
+  for (const r of rows) if (r.length > cols) cols = r.length;
+  while (header.length < cols) header.push('');
+  if (state.col >= cols) state.col = -1;
+  for (const c of Object.keys(state.f)) if (c >= cols) delete state.f[c];
+  // Display order of the columns; everything else uses the file's column numbers.
+  // The saved order applies to every file with this header row.
+  const saved = orders[JSON.stringify(header)];
+  state.order = saved && saved.length === cols ? saved : [...header.keys()];
+  filterRow.replaceChildren(); // rebuilt by renderHead
+
+  // Size columns from a sample of rows.
+  widths = header.map((h, c) => {
+    let len = h.length + 2;
+    for (let r = 0; r < Math.min(rows.length, 200); r++) len = Math.max(len, (rows[r][c] || '').length);
+    return Math.min(360, Math.max(60, len * 7.5 + 16));
+  });
+  numWidth = Math.max(46, String(rows.length).length * 8 + 18);
+  selected = null;
+  showCell();
+  search.value = state.q;
+  const { top, left } = state;
+  update();
+  render(); // gives the body its height, otherwise the scroll position is clamped to 0
+  scroller.scrollTop = top;
+  scroller.scrollLeft = left;
+  render();
+}
+
+// Rebuild the list of visible row indexes (search, column filters, then sort).
+function update() {
+  const terms = toTerms(state.q);
+  const filters = Object.entries(state.f).filter(([, text]) => text)
+    .map(([c, text]) => ({ c: +c, ...parseFilter(text) }));
+  marks = { all: terms, cols: {} };
+  for (const f of filters) marks.cols[f.c] = f.mark;
+  view = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (filters.every(f => f.test(row[f.c] || '')) &&
+        (!terms.length || hasAll(fold(row.join('\n')), terms))) view.push(i);
+  }
+  const { col, dir } = state;
+  if (col >= 0) {
+    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    view.sort((a, b) => {
+      const x = rows[a][col] || '', y = rows[b][col] || '';
+      if (!x || !y) return x ? -1 : y ? 1 : 0; // empty cells always last
+      const nx = Number(x), ny = Number(y);
+      const diff = isNaN(nx) || isNaN(ny) ? collator.compare(x, y) : nx - ny;
+      return diff * dir;
+    });
+  }
+  const filtered = terms.length > 0 || filters.length > 0;
+  clearButton.hidden = !filtered;
+  info.textContent = (filtered ? `${view.length.toLocaleString()} of ` : '') +
+    `${rows.length.toLocaleString()} rows · ${header.length} columns`;
+  renderHead();
+  showCell();
+}
+
+function span(cls, text, width) {
+  const el = document.createElement('span');
+  el.className = cls;
+  el.textContent = text;
+  el.style.width = width + 'px';
+  return el;
+}
+
+function renderHead() {
+  head.replaceChildren(span('num', '#', numWidth));
+  state.order.forEach(c => {
+    const name = header[c];
+    const el = span('th', name + (state.col === c ? (state.dir > 0 ? ' ▲' : ' ▼') : ''), widths[c]);
+    el.title = name;
+    el.dataset.c = c;
+    const grip = document.createElement('i');
+    grip.dataset.grip = c;
+    el.append(grip);
+    head.append(el);
+  });
+  const total = widths.reduce((a, b) => a + b, numWidth);
+  head.style.width = filterRow.style.width = body.style.width = total + 'px';
+  resetButton.hidden = state.order.every((c, i) => c === i);
+  renderFilters();
+}
+
+// Inputs are only rebuilt on load and reorder, so typing keeps its focus.
+function renderFilters() {
+  if (filterRow.children.length !== header.length + 1) {
+    filterRow.replaceChildren(span('num', '', numWidth));
+    state.order.forEach(c => {
+      const input = document.createElement('input');
+      input.dataset.f = c;
+      input.placeholder = 'filter';
+      input.title = 'words: all, any order   "a b": phrase   =text: exact   !text: excludes\n' +
+        '>10  <=5: numbers   = : empty   != : not empty   Esc: clear';
+      filterRow.append(input);
+    });
+  }
+  state.order.forEach((c, i) => {
+    const input = filterRow.children[i + 1];
+    input.style.width = widths[c] + 'px';
+    if (input !== document.activeElement) input.value = state.f[c] || '';
+    input.classList.toggle('on', !!state.f[c]);
+  });
+}
+
+function render() {
+  const height = Math.min(view.length * ROW, MAX_HEIGHT);
+  body.style.height = height + 'px';
+  const count = Math.ceil(scroller.clientHeight / ROW) + 10;
+  const top = scroller.scrollTop;
+  let first, offset;
+  if (view.length * ROW <= MAX_HEIGHT) {
+    first = Math.max(0, Math.floor(top / ROW) - 5);
+    offset = first * ROW;
+  } else {
+    const ratio = top / Math.max(1, height + ROW - scroller.clientHeight);
+    first = Math.max(0, Math.floor(ratio * (view.length - count + 10)));
+    offset = Math.min(top, height - count * ROW);
+  }
+  const frag = document.createDocumentFragment();
+  for (let k = first; k < Math.min(view.length, first + count); k++) {
+    const i = view[k];
+    const el = document.createElement('div');
+    el.className = k % 2 ? 'row odd' : 'row';
+    el.style.top = offset + (k - first) * ROW + 'px';
+    el.append(span('num', i + 1, numWidth));
+    for (const c of state.order) {
+      const td = span('td', '', widths[c]);
+      paint(td, rows[i][c] || '', c, Math.floor((widths[c] - 16) / 9)); // 9px: capitals are wide
+      td.dataset.r = i;
+      td.dataset.c = c;
+      if (selected && selected.r === i && selected.c === c) td.classList.add('sel');
+      el.append(td);
+    }
+    frag.append(el);
+  }
+  body.replaceChildren(frag);
+}
+
+function save() {
+  state.top = scroller.scrollTop;
+  state.left = scroller.scrollLeft;
+  vscode.setState(state);
+}
+
+let frame = 0;
+scroller.addEventListener('scroll', () => {
+  if (move && move.active && !move.done) aim();
+  if (frame) return;
+  frame = requestAnimationFrame(() => { frame = 0; render(); save(); });
+});
+window.addEventListener('resize', render);
+window.addEventListener('pagehide', save);
+
+function apply() {
+  update();
+  scroller.scrollTop = 0;
+  render();
+  save();
+}
+
+let timer;
+function applySoon() {
+  clearTimeout(timer);
+  timer = setTimeout(apply, 200);
+}
+
+search.addEventListener('input', () => { state.q = search.value; applySoon(); });
+filterRow.addEventListener('input', e => {
+  state.f[e.target.dataset.f] = e.target.value;
+  applySoon();
+});
+filterRow.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  e.target.value = '';
+  delete state.f[e.target.dataset.f];
+  apply();
+});
+clearButton.addEventListener('click', () => {
+  state.f = {};
+  state.q = search.value = '';
+  for (const input of filterRow.querySelectorAll('input')) input.value = '';
+  apply();
+});
+
+// Column resize by dragging the header edge.
+let drag = null;
+head.addEventListener('pointerdown', e => {
+  const c = e.target.dataset.grip;
+  if (c === undefined) return;
+  drag = { c: +c, x: e.clientX, w: widths[c] };
+  e.preventDefault();
+});
+window.addEventListener('pointermove', e => {
+  if (!drag) return;
+  widths[drag.c] = Math.max(40, drag.w + e.clientX - drag.x);
+  renderHead();
+  render();
+});
+window.addEventListener('pointerup', () => setTimeout(() => { drag = null; }));
+
+// Reorder columns by dragging a header onto another position.
+let move = null;
+
+// Full-height overlays: the column being dragged, and where it will land.
+const columnShade = document.createElement('div'), dropLine = document.createElement('div');
+columnShade.id = 'column-shade';
+dropLine.id = 'drop-line';
+columnShade.hidden = dropLine.hidden = true;
+document.body.append(columnShade, dropLine);
+
+function place(el, left, width) {
+  const area = scroller.getBoundingClientRect();
+  const top = head.getBoundingClientRect().top;
+  const bottom = Math.min(area.top + scroller.clientHeight,
+    Math.max(body.getBoundingClientRect().bottom, filterRow.getBoundingClientRect().bottom));
+  el.style.left = left + 'px';
+  el.style.width = width + 'px';
+  el.style.top = top + 'px';
+  el.style.height = bottom - top + 'px';
+  el.hidden = false;
+}
+
+function setOrder(order) {
+  state.order = order;
+  const moved = order.some((c, i) => c !== i);
+  vscode.postMessage({ type: 'order', key: JSON.stringify(header), order: moved ? order : null });
+  filterRow.replaceChildren(); // rebuilt in the new order
+  renderHead();
+  render();
+  save();
+}
+
+// Mark where the dragged column would land.
+function aim() {
+  const cells = [...head.querySelectorAll('.th')];
+  let at = cells.findIndex(th => move.x < th.getBoundingClientRect().right);
+  if (at === -1) at = cells.length - 1;
+  const box = cells[at].getBoundingClientRect();
+  const after = move.x > box.left + box.width / 2;
+  move.to = at + (after ? 1 : 0);
+  const source = cells.find(th => +th.dataset.c === move.c).getBoundingClientRect();
+  place(columnShade, source.left, source.width);
+  place(dropLine, (after ? box.right : box.left) - 2, 3);
+}
+
+// Scroll sideways while dragging near the left or right edge.
+function edgeScroll() {
+  if (!move || !move.active) return;
+  const box = scroller.getBoundingClientRect();
+  const step = move.x > box.right - 50 ? 14 : move.x < box.left + 50 ? -14 : 0;
+  if (step) {
+    scroller.scrollLeft += step;
+    aim();
+  }
+  requestAnimationFrame(edgeScroll);
+}
+
+function endMove(drop) {
+  if (!move || !move.active) { move = null; return; }
+  const { c, to, id } = move;
+  if (head.hasPointerCapture(id)) head.releasePointerCapture(id);
+  document.body.classList.remove('dragging');
+  columnShade.hidden = dropLine.hidden = true;
+  const order = [...state.order];
+  const from = order.indexOf(c);
+  if (drop) {
+    order.splice(from, 1);
+    order.splice(to > from ? to - 1 : to, 0, c);
+  }
+  setOrder(order);
+  // Cleared a tick later so the click that follows does not sort.
+  move.done = true;
+  setTimeout(() => { move = null; });
+}
+
+head.addEventListener('pointerdown', e => {
+  const { c } = e.target.dataset;
+  if (e.button !== 0 || c === undefined) return;
+  move = { c: +c, start: e.clientX, x: e.clientX, id: e.pointerId, active: false };
+});
+window.addEventListener('pointermove', e => {
+  if (!move || move.done) return;
+  move.x = e.clientX;
+  if (!move.active) {
+    if (Math.abs(move.x - move.start) < 5) return; // still a click
+    move.active = true;
+    head.setPointerCapture(move.id);
+    document.body.classList.add('dragging');
+    requestAnimationFrame(edgeScroll);
+  }
+  aim();
+});
+window.addEventListener('pointerup', () => { if (move && !move.done) endMove(true); });
+window.addEventListener('pointercancel', () => { if (move && !move.done) endMove(false); });
+window.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && move && move.active && !move.done) endMove(false);
+});
+
+resetButton.addEventListener('click', () => setOrder([...header.keys()]));
+
+// Click a header to sort: ascending, descending, file order.
+head.addEventListener('click', e => {
+  if (drag || (move && move.active) || e.target.dataset.grip !== undefined || e.target.dataset.c === undefined) return;
+  const c = +e.target.dataset.c;
+  if (state.col !== c) { state.col = c; state.dir = 1; }
+  else if (state.dir === 1) state.dir = -1;
+  else state.col = -1;
+  update();
+  render();
+  save();
+});
+
+// Click a cell to see its full value below; Ctrl+C copies it.
+body.addEventListener('click', e => {
+  const td = e.target.closest('.td');
+  if (!td) return;
+  selected = { r: +td.dataset.r, c: +td.dataset.c };
+  showCell();
+  render();
+  scroller.focus({ preventScroll: true });
+});
+
+window.addEventListener('keydown', e => {
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key === 'f') { e.preventDefault(); search.select(); }
+  if (mod && e.key === 'c' && selected && !String(getSelection()) && document.activeElement.tagName !== 'INPUT') {
+    vscode.postMessage({ type: 'copy', text: rows[selected.r][selected.c] || '' });
+  }
+});
+
+$('astext').addEventListener('click', () => vscode.postMessage({ type: 'openAsText' }));
+
+window.addEventListener('message', ({ data }) => {
+  if (data.type === 'data') {
+    try { load(data.bytes, data.tsv, data.orders); }
+    catch (err) { info.textContent = 'Could not read file: ' + err.message; }
+  }
+  if (data.type === 'error') info.textContent = data.message;
+});
+vscode.postMessage({ type: 'ready' });

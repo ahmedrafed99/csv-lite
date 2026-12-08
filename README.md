@@ -1,0 +1,21 @@
+# CSV Lite
+
+Read-only table view for `.csv` and `.tsv` files. No dependencies, no build step.
+
+- Detects `,` `;` tab and `|` delimiters; reads UTF-8 and Windows-1252
+- Search and filters match all the words you type, in any order; `"quotes"` keep a phrase
+  together; `30ml` also finds `30 ml`
+- Filter each column: `text` contains, `=text` exact, `!text` excludes, `>10` `<=5` numbers,
+  `=` empty, `!=` not empty. Accents and case are ignored; matches are highlighted
+- Search all columns (Ctrl+F), click a header to sort, drag its edge to resize
+- Drag a header to move its column (Esc cancels); "Reset columns" restores the file order.
+  The order is remembered for all files with the same header row
+- Click a cell to see the full value, Ctrl+C to copy it
+- "Open as text" switches to the normal editor
+
+## Build and install
+
+    npx @vscode/vsce package --allow-missing-repository --skip-license
+    code --install-extension csv-lite-0.5.0.vsix
+
+Uninstall: `code --uninstall-extension local.csv-lite`
