@@ -2,6 +2,8 @@
 
 Read-only table view for `.csv` and `.tsv` files. No dependencies, no build step.
 
+![CSV Lite filtering a product list, with matches highlighted](docs/screenshot.png)
+
 - Detects `,` `;` tab and `|` delimiters; reads UTF-8 and Windows-1252
 - Search and filters match all the words you type, in any order; `"quotes"` keep a phrase
   together; `30ml` also finds `30 ml`
