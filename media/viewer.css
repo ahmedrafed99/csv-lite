@@ -73,7 +73,26 @@ mark { color: #000; background: #ffd33d; border-radius: 2px; }
 }
 .th { position: relative; cursor: pointer; user-select: none; }
 .th i { position: absolute; top: 0; right: 0; width: 6px; height: 100%; cursor: col-resize; }
-.num { opacity: .5; text-align: right; user-select: none; }
+.num {
+  color: var(--vscode-descriptionForeground, #858585);
+  text-align: right;
+  user-select: none;
+}
+.td, .row .num { position: relative; }
+button.copy {
+  position: absolute;
+  top: 2px;
+  width: 20px;
+  height: 19px;
+  padding: 0;
+  font: 13px/19px "Segoe UI Symbol", sans-serif;
+  border-radius: 3px;
+  user-select: none;
+}
+button.copy::after { content: "⧉"; } /* not real text, so it is never selected */
+button.copy.done::after { content: "✓"; }
+#copy-cell { right: 2px; }
+#copy-row { left: 3px; }
 .td.sel { outline: 1px solid var(--vscode-focusBorder, #007fd4); outline-offset: -1px; }
 #cell {
   max-height: 90px;

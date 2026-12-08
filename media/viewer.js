@@ -195,7 +195,7 @@ function load(bytes, tsv, orders = {}) {
     for (let r = 0; r < Math.min(rows.length, 200); r++) len = Math.max(len, (rows[r][c] || '').length);
     return Math.min(360, Math.max(60, len * 7.5 + 16));
   });
-  numWidth = Math.max(46, String(rows.length).length * 8 + 18);
+  numWidth = Math.max(60, String(rows.length).length * 8 + 36); // number + copy button
   selected = null;
   showCell();
   search.value = state.q;
@@ -290,7 +290,7 @@ function render() {
   const height = Math.min(view.length * ROW, MAX_HEIGHT);
   body.style.height = height + 'px';
   const count = Math.ceil(scroller.clientHeight / ROW) + 10;
-  const top = scroller.scrollTop;
+  const top = drawnTop = scroller.scrollTop;
   let first, offset;
   if (view.length * ROW <= MAX_HEIGHT) {
     first = Math.max(0, Math.floor(top / ROW) - 5);
@@ -326,11 +326,15 @@ function save() {
   vscode.setState(state);
 }
 
-let frame = 0;
+let frame = 0, drawnTop = -1;
 scroller.addEventListener('scroll', () => {
   if (move && move.active && !move.done) aim();
   if (frame) return;
-  frame = requestAnimationFrame(() => { frame = 0; render(); save(); });
+  frame = requestAnimationFrame(() => {
+    frame = 0;
+    if (scroller.scrollTop !== drawnTop) render();
+    save();
+  });
 });
 window.addEventListener('resize', render);
 window.addEventListener('pagehide', save);
@@ -494,14 +498,79 @@ head.addEventListener('click', e => {
   save();
 });
 
+// Copy buttons: one moves to the hovered cell, one to the hovered row's number.
+function copyButton(id, title) {
+  const button = document.createElement('button');
+  button.id = id;
+  button.className = 'copy';
+  button.title = title;
+  return button;
+}
+const copyCell = copyButton('copy-cell', 'Copy cell');
+const copyRow = copyButton('copy-row', 'Copy row');
+
+body.addEventListener('mouseover', e => {
+  const row = e.target.closest('.row');
+  if (!row) return;
+  const num = row.querySelector('.num');
+  if (copyRow.parentNode !== num) {
+    copyRow.classList.remove('done');
+    num.append(copyRow);
+  }
+  const td = e.target.closest('.td');
+  if (td && copyCell.parentNode !== td) {
+    copyCell.classList.remove('done');
+    td.append(copyCell);
+  }
+});
+body.addEventListener('mouseleave', () => { copyCell.remove(); copyRow.remove(); });
+
+// Tab-separated, in the order shown, so it pastes into spreadsheet columns.
+const rowText = r => state.order
+  .map(c => rows[r][c] || '')
+  .map(v => /[\t\r\n]|^"/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)
+  .join('\t');
+
+function copy(button, text) {
+  vscode.postMessage({ type: 'copy', text });
+  button.classList.add('done');
+  setTimeout(() => button.classList.remove('done'), 900);
+}
+
+// Pressing a button must not disturb a text selection.
+body.addEventListener('mousedown', e => {
+  if (e.target.classList.contains('copy')) e.preventDefault();
+});
+
 // Click a cell to see its full value below; Ctrl+C copies it.
+// No redraw here, so selected text stays selected.
 body.addEventListener('click', e => {
+  if (e.target === copyRow) {
+    const cell = copyRow.closest('.row').querySelector('.td');
+    if (cell) copy(copyRow, rowText(+cell.dataset.r));
+    return;
+  }
   const td = e.target.closest('.td');
   if (!td) return;
+  if (e.target === copyCell) {
+    copy(copyCell, rows[+td.dataset.r][+td.dataset.c] || '');
+    return;
+  }
   selected = { r: +td.dataset.r, c: +td.dataset.c };
+  body.querySelector('.sel')?.classList.remove('sel');
+  td.classList.add('sel');
   showCell();
-  render();
-  scroller.focus({ preventScroll: true });
+  if (getSelection().isCollapsed) scroller.focus({ preventScroll: true });
+});
+
+// Double-click selects the whole cell.
+body.addEventListener('dblclick', e => {
+  const td = e.target.closest('.td');
+  if (!td || e.target === copyCell) return;
+  const button = copyCell.parentNode === td;
+  paint(td, rows[+td.dataset.r][+td.dataset.c] || '', +td.dataset.c); // undo any "…" shortening
+  getSelection().selectAllChildren(td);
+  if (button) td.append(copyCell);
 });
 
 window.addEventListener('keydown', e => {
