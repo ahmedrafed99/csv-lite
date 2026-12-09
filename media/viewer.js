@@ -612,6 +612,61 @@ body.addEventListener('dblclick', e => {
   if (button) td.append(copyCell);
 });
 
+// Right-click menu: copy the selection, the cell or the row. Hovering an item
+// outlines what it will copy, like the copy buttons do.
+const menu = document.createElement('div');
+menu.id = 'menu';
+menu.hidden = true;
+document.body.append(menu);
+let picked = [];
+
+function pick(...els) {
+  picked.forEach(el => el.classList.remove('pick'));
+  picked = els;
+  els.forEach(el => el.classList.add('pick'));
+}
+
+function closeMenu() {
+  menu.hidden = true;
+  pick();
+}
+
+function addItem(label, outlined, text) {
+  const item = document.createElement('div');
+  item.className = 'item';
+  item.textContent = label;
+  item.addEventListener('mouseenter', () => pick(...outlined));
+  item.addEventListener('mouseleave', () => pick());
+  item.addEventListener('click', () => {
+    vscode.postMessage({ type: 'copy', text });
+    closeMenu();
+  });
+  menu.append(item);
+}
+
+body.addEventListener('contextmenu', e => {
+  const row = e.target.closest('.row');
+  if (!row) return;
+  e.preventDefault();
+  const td = e.target.closest('.td');
+  const r = +row.querySelector('.td').dataset.r;
+  const selection = String(getSelection());
+  menu.replaceChildren();
+  if (selection) addItem('Copy selection', [], selection);
+  if (td) addItem('Copy cell', [td], rows[r][+td.dataset.c] || '');
+  addItem('Copy row', [row], rowText(r));
+  menu.hidden = false;
+  menu.style.left = Math.max(0, Math.min(e.clientX, innerWidth - menu.offsetWidth - 4)) + 'px';
+  menu.style.top = Math.max(0, Math.min(e.clientY, innerHeight - menu.offsetHeight - 4)) + 'px';
+});
+menu.addEventListener('contextmenu', e => e.preventDefault());
+window.addEventListener('pointerdown', e => { if (!menu.contains(e.target)) closeMenu(); }, true);
+window.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
+window.addEventListener('blur', closeMenu);
+window.addEventListener('resize', closeMenu);
+scroller.addEventListener('scroll', closeMenu);
+table.addEventListener('scroll', closeMenu);
+
 window.addEventListener('keydown', e => {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key === 'f') { e.preventDefault(); search.select(); }

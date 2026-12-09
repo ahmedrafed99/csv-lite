@@ -13,6 +13,7 @@ Read-only table view for `.csv` and `.tsv` files. No dependencies, no build step
 - Drag a header to move its column (Esc cancels); "Reset columns" restores the file order.
   The order is remembered for all files with the same header row
 - Click a cell to see the full value, Ctrl+C to copy it; double-click selects the whole cell
+- Right-click a cell or row number for Copy cell / Copy row (plus Copy selection when text is selected)
 - Hover for copy buttons: on a cell (its value) and beside the row number (the whole row,
   tab-separated, ready to paste into a spreadsheet)
 - "Open as text" switches to the normal editor
@@ -22,6 +23,6 @@ Read-only table view for `.csv` and `.tsv` files. No dependencies, no build step
     git clone https://github.com/ahmedrafed99/csv-lite.git
     cd csv-lite
     npx @vscode/vsce package
-    code --install-extension csv-lite-0.6.2.vsix
+    code --install-extension csv-lite-0.7.0.vsix
 
 Uninstall: `code --uninstall-extension local.csv-lite`
