@@ -55,6 +55,7 @@ function activate(context) {
 <body>
 <div id="bar">
   <input id="search" type="search" placeholder="Search all columns">
+  <label id="allwords" title="Ticked: only rows containing every word. Unticked: rows with any of the words, best matches first."><input type="checkbox" id="all" checked> Match all words</label>
   <span id="info">Loading…</span>
   <button id="clear" hidden>Clear filters</button>
   <button id="reset" hidden>Reset columns</button>

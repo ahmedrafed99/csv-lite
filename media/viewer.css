@@ -16,6 +16,8 @@ body {
   background: var(--vscode-input-background, #3c3c3c);
   border: 1px solid var(--vscode-input-border, #555);
 }
+#allwords { display: flex; align-items: center; gap: 5px; white-space: nowrap; cursor: pointer; user-select: none; }
+#allwords input { margin: 0; accent-color: var(--vscode-focusBorder, #007fd4); }
 #info { flex: 1; opacity: .7; }
 button {
   border: 0;

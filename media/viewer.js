@@ -5,13 +5,13 @@ const scroller = $('scroller'), head = $('head'), body = $('body');
 // scroller (inside it) scrolls the rows up and down.
 const table = $('table'), wide = $('wide'), vbar = $('vbar'), thumb = $('thumb');
 const search = $('search'), info = $('info'), cellBar = $('cell');
-const filterRow = $('filters'), clearButton = $('clear');
+const filterRow = $('filters'), clearButton = $('clear'), allBox = $('all');
 const resetButton = $('reset');
 
 const ROW = 24;            // row height in px, must match viewer.css
 const MAX_HEIGHT = 15e6;   // browsers cap element height; scale scrolling past this
 
-const state = Object.assign({ q: '', f: {}, order: [], col: -1, dir: 1, top: 0, left: 0 }, vscode.getState());
+const state = Object.assign({ q: '', all: true, f: {}, order: [], col: -1, dir: 1, top: 0, left: 0 }, vscode.getState());
 let header = [], rows = [], view = [], widths = [], numWidth = 50;
 let selected = null;
 let marks = { all: [], cols: {} }; // what to highlight
@@ -39,6 +39,7 @@ function toTerms(query) {
 }
 
 const hasAll = (folded, terms) => terms.every(t => folded.search(t) !== -1);
+const hits = (folded, terms) => terms.reduce((n, t) => n + (folded.search(t) !== -1), 0);
 
 // Parse a column filter into a cell test and what to highlight in matching cells.
 function parseFilter(text) {
@@ -58,7 +59,7 @@ function parseFilter(text) {
     return { test: v => !q || !fold(v).includes(q) };
   }
   const terms = toTerms(text);
-  return { test: v => hasAll(fold(v), terms), mark: { terms } };
+  return { test: v => hasAll(fold(v), terms), mark: { terms }, terms };
 }
 
 // [start, end] positions in the original string where any of the terms occurs.
@@ -202,6 +203,7 @@ function load(bytes, tsv, orders = {}) {
   selected = null;
   showCell();
   search.value = state.q;
+  allBox.checked = state.all;
   const { top, left } = state;
   update();
   render(); // gives the body its height, otherwise the scroll position is clamped to 0
@@ -217,13 +219,61 @@ function update() {
     .map(([c, text]) => ({ c: +c, ...parseFilter(text) }));
   marks = { all: terms, cols: {} };
   for (const f of filters) marks.cols[f.c] = f.mark;
+  // Unticked "Match all words": a row needs only one of the words, and scores one point
+  // for each word it contains (in the search and in word filters).
+  const loose = !state.all;
+  const scores = new Uint16Array(rows.length);
   view = [];
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
-    if (filters.every(f => f.test(row[f.c] || '')) &&
-        (!terms.length || hasAll(fold(row.join('\n')), terms))) view.push(i);
+    let score = 0, keep = true;
+    for (const f of filters) {
+      const v = row[f.c] || '';
+      if (loose && f.terms && f.terms.length) {
+        const n = hits(fold(v), f.terms);
+        if (!n) { keep = false; break; }
+        score += n;
+      } else if (!f.test(v)) {
+        keep = false;
+        break;
+      }
+    }
+    if (keep && terms.length) {
+      const text = fold(row.join('\n'));
+      if (loose) {
+        const n = hits(text, terms);
+        if (n) score += n; else keep = false;
+      } else if (!hasAll(text, terms)) {
+        keep = false;
+      }
+    }
+    if (keep) { view.push(i); scores[i] = score; }
   }
   const { col, dir } = state;
+  // Best matches first, unless a column is being sorted.
+  const ranked = loose && col < 0 && (terms.length > 1 || filters.some(f => f.terms && f.terms.length > 1));
+  if (ranked) {
+    // Rows with equally many words: the one with the rarer words comes first,
+    // so "doliprane" outranks "500mg" when only one of them is found.
+    const sources = [];
+    if (terms.length) sources.push({ terms, text: row => fold(row.join('\n')) });
+    for (const f of filters) {
+      if (f.terms && f.terms.length) sources.push({ terms: f.terms, text: row => fold(row[f.c] || '') });
+    }
+    const list = sources.flatMap((s, source) => s.terms.map(re => ({ re, source })));
+    const found = new Uint8Array(view.length * list.length), df = new Uint32Array(list.length);
+    view.forEach((i, k) => {
+      const texts = sources.map(s => s.text(rows[i]));
+      list.forEach((t, j) => {
+        if (texts[t.source].search(t.re) !== -1) { found[k * list.length + j] = 1; df[j]++; }
+      });
+    });
+    const rarity = new Float32Array(rows.length);
+    view.forEach((i, k) => {
+      list.forEach((t, j) => { if (found[k * list.length + j]) rarity[i] += Math.log(1 + view.length / df[j]); });
+    });
+    view.sort((a, b) => scores[b] - scores[a] || rarity[b] - rarity[a] || a - b);
+  }
   if (col >= 0) {
     const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
     view.sort((a, b) => {
@@ -237,7 +287,8 @@ function update() {
   const filtered = terms.length > 0 || filters.length > 0;
   clearButton.hidden = !filtered;
   info.textContent = (filtered ? `${view.length.toLocaleString()} of ` : '') +
-    `${rows.length.toLocaleString()} rows · ${header.length} columns`;
+    `${rows.length.toLocaleString()} rows · ${header.length} columns` +
+    (ranked ? ' · best matches first' : '');
   renderHead();
   showCell();
 }
@@ -392,6 +443,7 @@ function applySoon() {
 }
 
 search.addEventListener('input', () => { state.q = search.value; applySoon(); });
+allBox.addEventListener('change', () => { state.all = allBox.checked; apply(); });
 filterRow.addEventListener('input', e => {
   state.f[e.target.dataset.f] = e.target.value;
   applySoon();
