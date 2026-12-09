@@ -1,6 +1,9 @@
 const vscode = acquireVsCodeApi();
 const $ = id => document.getElementById(id);
 const scroller = $('scroller'), head = $('head'), body = $('body');
+// table scrolls sideways and holds header, filters and rows in one layer;
+// scroller (inside it) scrolls the rows up and down.
+const table = $('table'), wide = $('wide'), vbar = $('vbar'), thumb = $('thumb');
 const search = $('search'), info = $('info'), cellBar = $('cell');
 const filterRow = $('filters'), clearButton = $('clear');
 const resetButton = $('reset');
@@ -203,7 +206,7 @@ function load(bytes, tsv, orders = {}) {
   update();
   render(); // gives the body its height, otherwise the scroll position is clamped to 0
   scroller.scrollTop = top;
-  scroller.scrollLeft = left;
+  table.scrollLeft = left;
   render();
 }
 
@@ -260,7 +263,7 @@ function renderHead() {
     head.append(el);
   });
   const total = widths.reduce((a, b) => a + b, numWidth);
-  head.style.width = filterRow.style.width = body.style.width = total + 'px';
+  head.style.width = filterRow.style.width = body.style.width = wide.style.width = total + 'px';
   resetButton.hidden = state.order.every((c, i) => c === i);
   renderFilters();
 }
@@ -318,23 +321,59 @@ function render() {
     frag.append(el);
   }
   body.replaceChildren(frag);
+  layoutBar();
 }
 
 function save() {
   state.top = scroller.scrollTop;
-  state.left = scroller.scrollLeft;
+  state.left = table.scrollLeft;
   vscode.setState(state);
 }
 
 let frame = 0, drawnTop = -1;
-scroller.addEventListener('scroll', () => {
+function onScroll() {
   if (move && move.active && !move.done) aim();
   if (frame) return;
   frame = requestAnimationFrame(() => {
     frame = 0;
     if (scroller.scrollTop !== drawnTop) render();
+    layoutBar();
     save();
   });
+}
+scroller.addEventListener('scroll', onScroll);
+table.addEventListener('scroll', onScroll);
+
+// Vertical scrollbar. The native one would sit at the far right of the wide table, so the
+// rows' own scrollbar is hidden and this one stays at the window's edge.
+function layoutBar() {
+  const visible = scroller.clientHeight, total = scroller.scrollHeight;
+  vbar.hidden = total <= visible;
+  if (vbar.hidden) return;
+  vbar.style.top = scroller.offsetTop + 'px';
+  vbar.style.height = visible + 'px';
+  const size = Math.max(28, visible * visible / total);
+  thumb.style.height = size + 'px';
+  thumb.style.top = scroller.scrollTop / (total - visible) * (visible - size) + 'px';
+}
+
+let barDrag = null;
+thumb.addEventListener('pointerdown', e => {
+  thumb.setPointerCapture(e.pointerId);
+  thumb.classList.add('active');
+  barDrag = { y: e.clientY, top: scroller.scrollTop };
+  e.preventDefault();
+});
+thumb.addEventListener('pointermove', e => {
+  if (!barDrag) return;
+  const free = vbar.clientHeight - thumb.offsetHeight;
+  scroller.scrollTop = barDrag.top + (e.clientY - barDrag.y) * (scroller.scrollHeight - scroller.clientHeight) / free;
+});
+thumb.addEventListener('pointerup', () => { barDrag = null; thumb.classList.remove('active'); });
+vbar.addEventListener('pointerdown', e => {
+  if (e.target !== vbar) return;
+  const above = e.clientY < thumb.getBoundingClientRect().top;
+  scroller.scrollTop += (above ? -0.9 : 0.9) * scroller.clientHeight;
 });
 window.addEventListener('resize', render);
 window.addEventListener('pagehide', save);
@@ -434,10 +473,10 @@ function aim() {
 // Scroll sideways while dragging near the left or right edge.
 function edgeScroll() {
   if (!move || !move.active) return;
-  const box = scroller.getBoundingClientRect();
+  const box = table.getBoundingClientRect();
   const step = move.x > box.right - 50 ? 14 : move.x < box.left + 50 ? -14 : 0;
   if (step) {
-    scroller.scrollLeft += step;
+    table.scrollLeft += step;
     aim();
   }
   requestAnimationFrame(edgeScroll);

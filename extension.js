@@ -60,7 +60,7 @@ function activate(context) {
   <button id="reset" hidden>Reset columns</button>
   <button id="astext">Open as text</button>
 </div>
-<div id="scroller" tabindex="0"><div id="sticky"><div id="head"></div><div id="filters"></div></div><div id="body"></div></div>
+<div id="frame"><div id="table"><div id="wide"><div id="sticky"><div id="head"></div><div id="filters"></div></div><div id="scroller" tabindex="0"><div id="body"></div></div></div></div><div id="vbar"><div id="thumb"></div></div></div>
 <div id="cell"></div>
 <script src="${src('viewer.js')}"></script>
 </body>

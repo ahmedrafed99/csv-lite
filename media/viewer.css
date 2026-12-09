@@ -24,14 +24,33 @@ button {
   color: var(--vscode-button-foreground, #fff);
   background: var(--vscode-button-background, #0e639c);
 }
-#scroller { flex: 1; overflow: auto; outline: none; }
+#frame { flex: 1; min-height: 0; position: relative; display: flex; }
+#table { flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; }
+#wide { display: flex; flex-direction: column; height: 100%; }
 #sticky {
-  position: sticky;
-  top: 0;
-  z-index: 1;
+  flex: none;
   width: max-content;
   background: var(--vscode-editorWidget-background, #252526);
 }
+#scroller {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  outline: none;
+  scrollbar-width: none;
+}
+#scroller::-webkit-scrollbar { display: none; }
+#vbar { position: absolute; right: 0; width: 12px; z-index: 3; }
+#thumb {
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  border-radius: 5px;
+  background: var(--vscode-scrollbarSlider-background, rgba(121, 121, 121, .4));
+}
+#thumb:hover { background: var(--vscode-scrollbarSlider-hoverBackground, rgba(100, 100, 100, .7)); }
+#thumb.active { background: var(--vscode-scrollbarSlider-activeBackground, rgba(191, 191, 191, .4)); }
 #head, #filters { display: flex; }
 #head { font-weight: 600; }
 #filters .num { height: 27px; }
@@ -91,8 +110,38 @@ button.copy {
 }
 button.copy::after { content: "⧉"; } /* not real text, so it is never selected */
 button.copy.done::after { content: "✓"; }
-#copy-cell { right: 2px; }
-#copy-row { left: 3px; }
+#copy-cell {
+  right: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .15s;
+}
+.td:hover > #copy-cell { opacity: 1; pointer-events: auto; }
+
+/* The row button only shows while the pointer is over the row number. */
+#copy-row {
+  left: 3px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .15s;
+}
+.row .num:hover > #copy-row { opacity: 1; pointer-events: auto; }
+
+/* Hovering a copy button outlines what it will copy, fading in and out. */
+.td::after, .row::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border: 1px solid transparent;
+  background: transparent;
+  transition: border-color .2s ease, background-color .2s ease;
+}
+.td:has(> #copy-cell:hover)::after,
+.row:has(.num > #copy-row:hover)::after {
+  border-color: var(--vscode-focusBorder, #007fd4);
+  background: rgba(0, 127, 212, .14);
+}
 .td.sel { outline: 1px solid var(--vscode-focusBorder, #007fd4); outline-offset: -1px; }
 #cell {
   max-height: 90px;

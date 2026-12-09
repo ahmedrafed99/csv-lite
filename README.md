@@ -22,6 +22,6 @@ Read-only table view for `.csv` and `.tsv` files. No dependencies, no build step
     git clone https://github.com/ahmedrafed99/csv-lite.git
     cd csv-lite
     npx @vscode/vsce package
-    code --install-extension csv-lite-0.6.0.vsix
+    code --install-extension csv-lite-0.6.2.vsix
 
 Uninstall: `code --uninstall-extension local.csv-lite`
