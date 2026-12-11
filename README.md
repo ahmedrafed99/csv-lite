@@ -9,8 +9,8 @@ Read-only table view for `.csv` and `.tsv` files. No dependencies, no build step
   together; `30ml` also finds `30 ml`
 - "Match all words" tickbox: untick it to also see rows with only some of your words,
   ranked so the ones containing the most words come first
-- Filter each column: `text` contains, `=text` exact, `!text` excludes, `>10` `<=5` numbers,
-  `=` empty, `!=` not empty. Accents and case are ignored; matches are highlighted
+- Filter each column: `text` contains, `=text` exact, `!text` excludes, `!=text` not exactly,
+  `>10` `<=5` numbers, `>1 <10` range, `=` empty, `!=` not empty. Accents and case are ignored; matches are highlighted
 - Search all columns (Ctrl+F), click a header to sort, drag its edge to resize
 - Drag a header to move its column (Esc cancels); "Reset columns" restores the file order.
   The order is remembered for all files with the same header row
@@ -25,6 +25,6 @@ Read-only table view for `.csv` and `.tsv` files. No dependencies, no build step
     git clone https://github.com/ahmedrafed99/csv-lite.git
     cd csv-lite
     npx @vscode/vsce package
-    code --install-extension csv-lite-0.8.0.vsix
+    code --install-extension csv-lite-0.9.0.vsix
 
 Uninstall: `code --uninstall-extension local.csv-lite`

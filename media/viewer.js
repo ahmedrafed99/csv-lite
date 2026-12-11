@@ -43,13 +43,19 @@ const hits = (folded, terms) => terms.reduce((n, t) => n + (folded.search(t) !==
 
 // Parse a column filter into a cell test and what to highlight in matching cells.
 function parseFilter(text) {
-  const m = text.match(/^(>=|<=|>|<)\s*(-?\d+(?:[.,]\d+)?)$/);
-  if (m) {
-    const n = Number(m[2].replace(',', '.'));
-    const compare = { '>': v => v > n, '<': v => v < n, '>=': v => v >= n, '<=': v => v <= n }[m[1]];
-    return { test: v => v !== '' && !isNaN(v) && compare(Number(v)), mark: { whole: true } };
+  // One or more number conditions, all required: ">5", or a range such as ">1 <10".
+  if (/^(?:(?:>=|<=|>|<)\s*-?\d+(?:[.,]\d+)?\s*)+$/.test(text)) {
+    const tests = [...text.matchAll(/(>=|<=|>|<)\s*(-?\d+(?:[.,]\d+)?)/g)].map(([, op, number]) => {
+      const n = Number(number.replace(',', '.'));
+      return { '>': v => v > n, '<': v => v < n, '>=': v => v >= n, '<=': v => v <= n }[op];
+    });
+    return { test: v => v !== '' && !isNaN(v) && tests.every(t => t(Number(v))), mark: { whole: true } };
   }
   if (text === '!=') return { test: v => v !== '' };
+  if (text.startsWith('!=')) {
+    const q = fold(text.slice(2));
+    return { test: v => fold(v) !== q };
+  }
   if (text[0] === '=') {
     const q = fold(text.slice(1));
     return { test: v => fold(v) === q, mark: { whole: true } };
@@ -327,8 +333,6 @@ function renderFilters() {
       const input = document.createElement('input');
       input.dataset.f = c;
       input.placeholder = 'filter';
-      input.title = 'words: all, any order   "a b": phrase   =text: exact   !text: excludes\n' +
-        '>10  <=5: numbers   = : empty   != : not empty   Esc: clear';
       filterRow.append(input);
     });
   }
@@ -441,6 +445,53 @@ function applySoon() {
   clearTimeout(timer);
   timer = setTimeout(apply, 200);
 }
+
+// Filter help. Our own tooltip, because the delay of a "title" one cannot be set.
+const TIP_DELAY = 1000;
+const tip = document.createElement('div');
+tip.id = 'tip';
+tip.hidden = true;
+tip.textContent = [
+  'TEXT',
+  'creme 50ml  →  has both, any order',
+  '"eau de"  →  exact phrase',
+  '!bio  →  does not contain bio',
+  '',
+  'EXACT',
+  '=1  →  only 1',
+  '!=1  →  all but 1',
+  '',
+  'NUMBERS',
+  '>5   <=5  →  compare',
+  '>1 <10  →  between',
+  '',
+  'EMPTY',
+  '=  →  empty',
+  '!=  →  not empty',
+  '',
+  'Esc clears',
+].join('\n');
+document.body.append(tip);
+
+let tipTimer;
+function hideTip() {
+  clearTimeout(tipTimer);
+  tip.hidden = true;
+}
+filterRow.addEventListener('mouseover', e => {
+  const input = e.target.closest('input');
+  if (!input) return;
+  hideTip();
+  tipTimer = setTimeout(() => {
+    const box = input.getBoundingClientRect();
+    tip.hidden = false;
+    tip.style.left = Math.max(0, Math.min(box.left, innerWidth - tip.offsetWidth - 8)) + 'px';
+    tip.style.top = box.bottom + 4 + 'px';
+  }, TIP_DELAY);
+});
+filterRow.addEventListener('mouseout', hideTip);
+// Get out of the way as soon as the box is used.
+for (const type of ['mousedown', 'keydown']) filterRow.addEventListener(type, hideTip);
 
 search.addEventListener('input', () => { state.q = search.value; applySoon(); });
 allBox.addEventListener('change', () => { state.all = allBox.checked; apply(); });
