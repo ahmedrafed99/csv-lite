@@ -52,6 +52,17 @@ function parseFilter(text) {
     return { test: v => v !== '' && !isNaN(v) && tests.every(t => t(Number(v))), mark: { whole: true } };
   }
   if (text === '!=') return { test: v => v !== '' };
+  // "=@column" compares with that column in the same row; "!=@column" is the opposite.
+  const compare = text.match(/^(!?)=\s*@(.+?)\s*$/);
+  const other = compare ? header.findIndex(name => fold(name.trim()) === fold(compare[2])) : -1;
+  if (other >= 0) {
+    const not = compare[1] === '!';
+    return {
+      test: (v, row) => (fold(v) === fold(row[other] || '')) !== not,
+      mark: not ? undefined : { whole: true },
+      ref: true, // names an existing column: shown like a link
+    };
+  }
   if (text.startsWith('!=')) {
     const q = fold(text.slice(2));
     return { test: v => fold(v) !== q };
@@ -239,7 +250,7 @@ function update() {
         const n = hits(fold(v), f.terms);
         if (!n) { keep = false; break; }
         score += n;
-      } else if (!f.test(v)) {
+      } else if (!f.test(v, row)) {
         keep = false;
         break;
       }
@@ -341,6 +352,7 @@ function renderFilters() {
     input.style.width = widths[c] + 'px';
     if (input !== document.activeElement) input.value = state.f[c] || '';
     input.classList.toggle('on', !!state.f[c]);
+    input.classList.toggle('ref', !!parseFilter(state.f[c] || '').ref);
   });
 }
 
@@ -461,6 +473,10 @@ tip.textContent = [
   '=1  →  only 1',
   '!=1  →  all but 1',
   '',
+  'COLUMNS',
+  '=@name  →  same as column "name"',
+  '!=@name  →  differs from it',
+  '',
   'NUMBERS',
   '>5   <=5  →  compare',
   '>1 <10  →  between',
@@ -483,6 +499,7 @@ filterRow.addEventListener('mouseover', e => {
   if (!input) return;
   hideTip();
   tipTimer = setTimeout(() => {
+    if (suggestFor) return; // the column list is open in the same place
     const box = input.getBoundingClientRect();
     tip.hidden = false;
     tip.style.left = Math.max(0, Math.min(box.left, innerWidth - tip.offsetWidth - 8)) + 'px';
@@ -492,6 +509,80 @@ filterRow.addEventListener('mouseover', e => {
 filterRow.addEventListener('mouseout', hideTip);
 // Get out of the way as soon as the box is used.
 for (const type of ['mousedown', 'keydown']) filterRow.addEventListener(type, hideTip);
+
+// Column names suggested while typing "@" in a filter. Arrows move, Enter/Tab/click picks.
+// Registered before the other filter key handlers, so Esc closes the list first.
+const suggest = document.createElement('div');
+suggest.id = 'suggest';
+suggest.hidden = true;
+document.body.append(suggest);
+let suggestFor = null; // the filter input the list belongs to
+
+const hideSuggest = () => { suggest.hidden = true; suggestFor = null; };
+
+function setActive(item) {
+  suggest.querySelector('.active')?.classList.remove('active');
+  item.classList.add('active');
+  item.scrollIntoView({ block: 'nearest' });
+}
+
+function showSuggest(input) {
+  const typed = input.value.match(/^!?=?\s*@(.*)$/);
+  if (!typed) return hideSuggest();
+  const part = fold(typed[1].trim());
+  const rank = name => fold(name) === part ? 0 : fold(name).startsWith(part) ? 1 : 2;
+  const names = state.order.filter(c => c !== +input.dataset.f)
+    .map(c => header[c].trim())
+    .filter(name => name && fold(name).includes(part))
+    .sort((a, b) => rank(a) - rank(b));
+  // Nothing left to suggest once the name is complete.
+  if (!names.length || (names.length === 1 && fold(names[0]) === part)) return hideSuggest();
+  hideTip();
+  suggestFor = input;
+  suggest.replaceChildren(...names.map(name => {
+    const item = document.createElement('div');
+    item.className = 'item';
+    item.textContent = name;
+    return item;
+  }));
+  suggest.hidden = false;
+  const box = input.getBoundingClientRect();
+  suggest.style.left = Math.max(0, Math.min(box.left, innerWidth - suggest.offsetWidth - 8)) + 'px';
+  suggest.style.top = box.bottom + 2 + 'px';
+  setActive(suggest.firstChild);
+}
+
+function useColumn(name) {
+  const input = suggestFor;
+  const not = input.value.startsWith('!') ? '!' : '';
+  input.value = state.f[input.dataset.f] = `${not}=@${name}`;
+  hideSuggest();
+  clearTimeout(timer);
+  apply();
+}
+
+filterRow.addEventListener('input', e => showSuggest(e.target));
+filterRow.addEventListener('click', e => { if (e.target.tagName === 'INPUT') showSuggest(e.target); });
+filterRow.addEventListener('focusout', hideSuggest);
+filterRow.addEventListener('keydown', e => {
+  if (suggest.hidden) return;
+  const active = suggest.querySelector('.active');
+  if (e.key === 'ArrowDown') setActive(active.nextSibling || suggest.firstChild);
+  else if (e.key === 'ArrowUp') setActive(active.previousSibling || suggest.lastChild);
+  else if (e.key === 'Enter' || e.key === 'Tab') useColumn(active.textContent);
+  else if (e.key === 'Escape') hideSuggest();
+  else return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+});
+// mousedown, not click: the input must keep its focus.
+suggest.addEventListener('mousedown', e => {
+  e.preventDefault();
+  const item = e.target.closest('.item');
+  if (item && e.button === 0) useColumn(item.textContent);
+});
+table.addEventListener('scroll', hideSuggest);
+window.addEventListener('resize', hideSuggest);
 
 search.addEventListener('input', () => { state.q = search.value; applySoon(); });
 allBox.addEventListener('change', () => { state.all = allBox.checked; apply(); });
