@@ -870,6 +870,12 @@ window.addEventListener('keydown', e => {
 });
 
 $('astext').addEventListener('click', () => vscode.postMessage({ type: 'openAsText' }));
+// The browser page starts from the current search, filters, sort and theme.
+$('browser').addEventListener('click', () => {
+  save();
+  vscode.postMessage({ type: 'openInBrowser', state,
+    theme: { css: document.documentElement.style.cssText, kind: document.body.className } });
+});
 
 window.addEventListener('message', ({ data }) => {
   if (data.type === 'data') {

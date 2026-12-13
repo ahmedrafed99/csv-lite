@@ -20,6 +20,9 @@ Read-only table view for `.csv` and `.tsv` files. No dependencies, no build step
 - Right-click a cell or row number for Copy cell / Copy row (plus Copy selection when text is selected)
 - Hover for copy buttons: on a cell (its value) and beside the row number (the whole row,
   tab-separated, ready to paste into a spreadsheet)
+- "Open in browser" shows the same table in your browser, for more room, keeping your search,
+  filters and sort. One page holds a tab per CSV and updates when a file changes. It is served
+  by VS Code on `127.0.0.1` behind a secret address, so it works while VS Code is open
 - "Open as text" switches to the normal editor
 
 ## Build and install
@@ -27,6 +30,6 @@ Read-only table view for `.csv` and `.tsv` files. No dependencies, no build step
     git clone https://github.com/ahmedrafed99/csv-lite.git
     cd csv-lite
     npx @vscode/vsce package
-    code --install-extension csv-lite-0.10.0.vsix
+    code --install-extension csv-lite-0.11.0.vsix
 
 Uninstall: `code --uninstall-extension local.csv-lite`

@@ -1,6 +1,122 @@
 const vscode = require('vscode');
+const crypto = require('crypto');
+const { createServer } = require('./browser');
+
+const PORT = 47800;
+
+// The viewer's elements, shared by the editor tab and the browser page.
+// "inBrowser" hides the buttons that only work inside VS Code.
+const markup = inBrowser => `<div id="bar">
+  <input id="search" type="search" placeholder="Search all columns">
+  <label id="allwords" title="Ticked: only rows containing every word. Unticked: rows with any of the words, best matches first."><input type="checkbox" id="all" checked> Match all words</label>
+  <span id="info">Loading…</span>
+  <button id="clear" hidden>Clear filters</button>
+  <button id="reset" hidden>Reset columns</button>
+  <button id="browser"${inBrowser ? ' hidden' : ''}>Open in browser</button>
+  <button id="astext"${inBrowser ? ' hidden' : ''}>Open as text</button>
+</div>
+<div id="frame"><div id="table"><div id="wide"><div id="sticky"><div id="head"></div><div id="filters"></div></div><div id="scroller" tabindex="0"><div id="body"></div></div></div></div><div id="vbar"><div id="thumb"></div></div></div>
+<div id="cell"></div>`;
+
+// Call "changed" when the file changes on disk (debounced).
+function watch(uri, changed) {
+  const name = uri.path.split('/').pop().replace(/[*?{}[\]]/g, '?');
+  const watcher = vscode.workspace.createFileSystemWatcher(
+    new vscode.RelativePattern(vscode.Uri.joinPath(uri, '..'), name));
+  let timer;
+  const later = () => { clearTimeout(timer); timer = setTimeout(changed, 300); };
+  watcher.onDidChange(later);
+  watcher.onDidCreate(later);
+  return { dispose() { clearTimeout(timer); watcher.dispose(); } };
+}
+
+// Saved column orders, keyed by the file's header row.
+function saveOrder(context, msg) {
+  const orders = { ...context.globalState.get('orders', {}) };
+  if (msg.order) orders[msg.key] = msg.order;
+  else delete orders[msg.key];
+  context.globalState.update('orders', orders);
+}
+
+// The browser page: its server, and the files shown as tabs in it. The token, port and
+// open files are kept per workspace, so an open page works again after VS Code restarts.
+function browserView(context) {
+  const saved = context.workspaceState.get('browser', {});
+  const token = saved.token || crypto.randomBytes(16).toString('hex');
+  const open = new Map(); // id -> { uri, state, stamp, watcher }
+  let theme = saved.theme || {}, port = saved.port || PORT, server, starting, startedAt;
+
+  const store = () => context.workspaceState.update('browser', {
+    token, port, theme,
+    files: [...open.values()].map(({ uri, state, stamp }) => ({ uri: uri.toString(), state, stamp })),
+  });
+
+  const read = async file => new TextDecoder().decode(await vscode.workspace.fs.readFile(file));
+  const assets = async () => {
+    const media = file => read(vscode.Uri.joinPath(context.extensionUri, 'media', file));
+    const [css, script] = await Promise.all([media('viewer.css'), media('viewer.js')]);
+    return { css, script, body: markup(true) };
+  };
+
+  function add(uri, state, stamp, options) {
+    const id = crypto.createHash('sha1').update(uri.toString()).digest('hex').slice(0, 8);
+    const watcher = open.get(id)?.watcher || watch(uri, () => server.changed(id));
+    open.set(id, { uri, state, stamp, watcher });
+    const name = uri.path.split('/').pop();
+    server.add({ id, name, path: uri.fsPath, tsv: /\.tsv$/i.test(name), state, stamp }, options);
+  }
+
+  async function start() {
+    server = createServer({
+      token, assets,
+      read: id => vscode.workspace.fs.readFile(open.get(id).uri),
+      orders: () => context.globalState.get('orders', {}),
+      saveOrder: msg => saveOrder(context, msg),
+      closed: id => {
+        open.get(id)?.watcher.dispose();
+        open.delete(id);
+        store();
+      },
+    });
+    const got = await server.listen(port);
+    // A second window finds the port taken and uses another; it keeps that one from then on.
+    port = got;
+    startedAt = Date.now();
+    for (const file of saved.files || []) {
+      add(vscode.Uri.parse(file.uri), file.state, file.stamp, { theme });
+    }
+    context.subscriptions.push({ dispose() {
+      for (const { watcher } of open.values()) watcher.dispose();
+      server.close();
+    } });
+  }
+  const ready = () => starting ||= start().catch(err => { starting = null; throw err; });
+
+  return {
+    // Bring an already open page back to life.
+    restore: () => saved.files?.length ? ready() : Promise.resolve(),
+
+    async openFile(uri, msg) {
+      await ready();
+      theme = msg.theme;
+      add(uri, msg.state, Date.now(), { focus: true, theme });
+      await store();
+      const openPage = () => vscode.env.openExternal(vscode.Uri.parse(server.url()));
+      // Just after a restart, an open page needs a moment to reconnect.
+      if (!await server.connected(Date.now() - startedAt < 3000 ? 2500 : 0)) return openPage();
+      // A browser tab cannot be brought to the front from here, so say where the file went.
+      const choice = await vscode.window.showInformationMessage(
+        `CSV Lite: added ${uri.path.split('/').pop()} to the page in your browser.`, 'Open another page');
+      if (choice) await openPage();
+    },
+  };
+}
 
 function activate(context) {
+  const browser = browserView(context);
+  const report = err => vscode.window.showErrorMessage(`CSV Lite: could not open in browser. ${err.message || err}`);
+  browser.restore().catch(report);
+
   const provider = {
     openCustomDocument: uri => ({ uri, dispose() {} }),
 
@@ -23,26 +139,14 @@ function activate(context) {
 
       webview.onDidReceiveMessage(msg => {
         if (msg.type === 'ready') send();
-        if (msg.type === 'order') {
-          // Saved column orders, keyed by the file's header row.
-          const orders = { ...context.globalState.get('orders', {}) };
-          if (msg.order) orders[msg.key] = msg.order;
-          else delete orders[msg.key];
-          context.globalState.update('orders', orders);
-        }
+        if (msg.type === 'order') saveOrder(context, msg);
         if (msg.type === 'openAsText') vscode.commands.executeCommand('vscode.openWith', uri, 'default');
         if (msg.type === 'copy') vscode.env.clipboard.writeText(msg.text);
+        if (msg.type === 'openInBrowser') browser.openFile(uri, msg).catch(report);
       });
 
-      // Reload when the file changes on disk (debounced).
-      const name = uri.path.split('/').pop().replace(/[*?{}[\]]/g, '?');
-      const watcher = vscode.workspace.createFileSystemWatcher(
-        new vscode.RelativePattern(vscode.Uri.joinPath(uri, '..'), name));
-      let timer;
-      const reload = () => { clearTimeout(timer); timer = setTimeout(send, 300); };
-      watcher.onDidChange(reload);
-      watcher.onDidCreate(reload);
-      panel.onDidDispose(() => { clearTimeout(timer); watcher.dispose(); });
+      const watcher = watch(uri, send);
+      panel.onDidDispose(() => watcher.dispose());
 
       const src = file => webview.asWebviewUri(vscode.Uri.joinPath(media, file));
       webview.html = `<!DOCTYPE html>
@@ -53,16 +157,7 @@ function activate(context) {
 <link rel="stylesheet" href="${src('viewer.css')}">
 </head>
 <body>
-<div id="bar">
-  <input id="search" type="search" placeholder="Search all columns">
-  <label id="allwords" title="Ticked: only rows containing every word. Unticked: rows with any of the words, best matches first."><input type="checkbox" id="all" checked> Match all words</label>
-  <span id="info">Loading…</span>
-  <button id="clear" hidden>Clear filters</button>
-  <button id="reset" hidden>Reset columns</button>
-  <button id="astext">Open as text</button>
-</div>
-<div id="frame"><div id="table"><div id="wide"><div id="sticky"><div id="head"></div><div id="filters"></div></div><div id="scroller" tabindex="0"><div id="body"></div></div></div></div><div id="vbar"><div id="thumb"></div></div></div>
-<div id="cell"></div>
+${markup(false)}
 <script src="${src('viewer.js')}"></script>
 </body>
 </html>`;
