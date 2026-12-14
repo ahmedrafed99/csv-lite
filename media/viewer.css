@@ -94,6 +94,36 @@ mark { color: #000; background: #ffd33d; border-radius: 2px; }
   border-bottom: 1px solid var(--vscode-editorWidget-border, #3a3a3a);
 }
 .th { position: relative; cursor: pointer; user-select: none; }
+.th .tick {
+  position: absolute;
+  top: 5px;
+  right: 8px;
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--vscode-focusBorder, #007fd4);
+  opacity: 0;
+}
+.th:hover .tick, .th .tick:checked, .th .tick:focus-visible { opacity: 1; }
+.th:hover, .th.chosen { padding-right: 26px; } /* room for the checkbox */
+.th.chosen { background: rgba(0, 127, 212, .25); }
+#column-bar {
+  position: fixed;
+  z-index: 4;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  background: var(--vscode-editorWidget-background, #252526);
+  border-bottom: 1px solid var(--vscode-focusBorder, #007fd4);
+}
+button:disabled { opacity: .4; cursor: default; }
+[hidden] { display: none !important; }
 .th i { position: absolute; top: 0; right: 0; width: 6px; height: 100%; cursor: col-resize; }
 .num {
   color: var(--vscode-descriptionForeground, #858585);
@@ -194,6 +224,8 @@ button.copy.done::after { content: "✓"; }
 #menu {
   position: fixed;
   z-index: 10;
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
   min-width: 150px;
   padding: 4px;
   color: var(--vscode-menu-foreground, #ccc);
@@ -208,6 +240,8 @@ button.copy.done::after { content: "✓"; }
   cursor: pointer;
   user-select: none;
 }
+#menu label.item { display: flex; align-items: center; gap: 8px; }
+#menu label.item input { margin: 0; accent-color: var(--vscode-focusBorder, #007fd4); }
 #menu .item:hover {
   color: var(--vscode-menu-selectionForeground, #fff);
   background: var(--vscode-menu-selectionBackground, #04395e);

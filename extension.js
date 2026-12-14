@@ -30,13 +30,19 @@ function watch(uri, changed) {
   return { dispose() { clearTimeout(timer); watcher.dispose(); } };
 }
 
-// Saved column orders, keyed by the file's header row.
-function saveOrder(context, msg) {
-  const orders = { ...context.globalState.get('orders', {}) };
-  if (msg.order) orders[msg.key] = msg.order;
-  else delete orders[msg.key];
-  context.globalState.update('orders', orders);
+// Saved column order and hidden columns, keyed by the file's header row.
+function saveLayout(context, msg) {
+  const [store, value] = msg.type === 'hidden' ? ['hidden', msg.hidden] : ['orders', msg.order];
+  const all = { ...context.globalState.get(store, {}) };
+  if (value) all[msg.key] = value;
+  else delete all[msg.key];
+  context.globalState.update(store, all);
 }
+
+const layout = context => ({
+  orders: context.globalState.get('orders', {}),
+  hidden: context.globalState.get('hidden', {}),
+});
 
 // The browser page: its server, and the files shown as tabs in it. The token, port and
 // open files are kept per workspace, so an open page works again after VS Code restarts.
@@ -70,8 +76,8 @@ function browserView(context) {
     server = createServer({
       token, assets,
       read: id => vscode.workspace.fs.readFile(open.get(id).uri),
-      orders: () => context.globalState.get('orders', {}),
-      saveOrder: msg => saveOrder(context, msg),
+      layout: () => layout(context),
+      saveLayout: msg => saveLayout(context, msg),
       closed: id => {
         open.get(id)?.watcher.dispose();
         open.delete(id);
@@ -131,7 +137,7 @@ function activate(context) {
           const bytes = await vscode.workspace.fs.readFile(uri);
           // Copy into a plain Uint8Array: a Node Buffer arrives in the webview as a JSON object.
           webview.postMessage({ type: 'data', bytes: new Uint8Array(bytes), tsv: /\.tsv$/i.test(uri.path),
-            orders: context.globalState.get('orders', {}) });
+            ...layout(context) });
         } catch (err) {
           webview.postMessage({ type: 'error', message: String(err.message || err) });
         }
@@ -139,7 +145,7 @@ function activate(context) {
 
       webview.onDidReceiveMessage(msg => {
         if (msg.type === 'ready') send();
-        if (msg.type === 'order') saveOrder(context, msg);
+        if (msg.type === 'order' || msg.type === 'hidden') saveLayout(context, msg);
         if (msg.type === 'openAsText') vscode.commands.executeCommand('vscode.openWith', uri, 'default');
         if (msg.type === 'copy') vscode.env.clipboard.writeText(msg.text);
         if (msg.type === 'openInBrowser') browser.openFile(uri, msg).catch(report);

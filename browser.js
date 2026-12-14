@@ -16,8 +16,8 @@ function standIn(page) {
       const response = await fetch('data?id=' + page.id, { cache: 'no-store' });
       if (!response.ok) throw new Error(await response.text());
       const bytes = new Uint8Array(await response.arrayBuffer());
-      const orders = await (await fetch('orders', { cache: 'no-store' })).json();
-      window.postMessage({ type: 'data', bytes, tsv: page.tsv, orders }, location.origin);
+      const layout = await (await fetch('layout', { cache: 'no-store' })).json();
+      window.postMessage({ type: 'data', bytes, tsv: page.tsv, ...layout }, location.origin);
     } catch (err) {
       window.postMessage({ type: 'error', message: 'Could not read file: ' + err.message }, location.origin);
     }
@@ -30,7 +30,9 @@ function standIn(page) {
     },
     postMessage: msg => {
       if (msg.type === 'ready') send();
-      if (msg.type === 'order') fetch('order', { method: 'POST', body: JSON.stringify(msg) });
+      if (msg.type === 'order' || msg.type === 'hidden') {
+        fetch('layout', { method: 'POST', body: JSON.stringify(msg) });
+      }
       if (msg.type === 'copy') navigator.clipboard.writeText(msg.text);
     },
   });
@@ -152,8 +154,8 @@ const SHELL = `<div id="tabs"></div>
 <script>(${tabs})();</script>`;
 
 // assets(): { css, script, body } of the viewer. read(id): the file's bytes.
-// orders(): saved column orders. saveOrder(msg), closed(id): tell the extension.
-function createServer({ token, assets, read, orders, saveOrder, closed }) {
+// layout(): saved column orders and hidden columns. saveLayout(msg), closed(id): tell the extension.
+function createServer({ token, assets, read, layout, saveLayout, closed }) {
   const files = new Map(); // id -> { id, name, path, tsv, state, stamp }
   const clients = new Set(), waiting = new Set();
   let theme = {}, port = 0;
@@ -182,14 +184,14 @@ function createServer({ token, assets, read, orders, saveOrder, closed }) {
       for (const done of waiting) done(true);
       return;
     }
-    if (route === 'orders') return reply(200, 'application/json', JSON.stringify(orders()));
-    if (route === 'order' && req.method === 'POST') {
+    if (route === 'layout' && req.method === 'GET') return reply(200, 'application/json', JSON.stringify(layout()));
+    if (route === 'layout' && req.method === 'POST') {
       let body = '';
       for await (const chunk of req) {
         body += chunk;
         if (body.length > 1e6) return reply(413, 'text/plain', 'Too large');
       }
-      saveOrder(JSON.parse(body));
+      saveLayout(JSON.parse(body));
       return reply(204, 'text/plain', '');
     }
     if (!file) return reply(404, 'text/plain', 'This file is no longer open');

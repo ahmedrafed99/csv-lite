@@ -11,10 +11,13 @@ const resetButton = $('reset');
 const ROW = 24;            // row height in px, must match viewer.css
 const MAX_HEIGHT = 15e6;   // browsers cap element height; scale scrolling past this
 
-const state = Object.assign({ q: '', all: true, f: {}, order: [], col: -1, dir: 1, top: 0, left: 0 }, vscode.getState());
+const state = Object.assign({ q: '', all: true, f: {}, order: [], hidden: [], col: -1, dir: 1, top: 0, left: 0 }, vscode.getState());
 let header = [], rows = [], view = [], widths = [], numWidth = 50;
 let selected = null;
 let marks = { all: [], cols: {} }; // what to highlight
+const chosen = new Set(); // columns ticked in the header
+// The columns on screen, in display order.
+const shown = () => state.order.filter(c => !state.hidden.includes(c));
 
 // Lower-case and drop accents, so "creme" finds "Crème".
 const fold = s => /^[\x00-\x7f]*$/.test(s) ? s.toLowerCase()
@@ -194,7 +197,7 @@ function decode(bytes) {
   catch { return new TextDecoder('windows-1252').decode(bytes); } // Excel exports
 }
 
-function load(bytes, tsv, orders = {}) {
+function load(bytes, tsv, orders = {}, hidden = {}) {
   const text = decode(bytes);
   const all = parse(text, tsv ? '\t' : detectDelimiter(text));
   header = all.shift() || [];
@@ -208,6 +211,8 @@ function load(bytes, tsv, orders = {}) {
   // The saved order applies to every file with this header row.
   const saved = orders[JSON.stringify(header)];
   state.order = saved && saved.length === cols ? saved : [...header.keys()];
+  state.hidden = (hidden[JSON.stringify(header)] || []).filter(c => c < cols);
+  chosen.clear();
   filterRow.replaceChildren(); // rebuilt by renderHead
 
   // Size columns from a sample of rows.
@@ -240,6 +245,8 @@ function update() {
   // for each word it contains (in the search and in word filters).
   const loose = !state.all;
   const scores = new Uint16Array(rows.length);
+  const unseen = new Set(state.hidden);
+  const whole = row => fold((unseen.size ? row.filter((_, c) => !unseen.has(c)) : row).join('\n'));
   view = [];
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
@@ -256,7 +263,7 @@ function update() {
       }
     }
     if (keep && terms.length) {
-      const text = fold(row.join('\n'));
+      const text = whole(row);
       if (loose) {
         const n = hits(text, terms);
         if (n) score += n; else keep = false;
@@ -273,7 +280,7 @@ function update() {
     // Rows with equally many words: the one with the rarer words comes first,
     // so "doliprane" outranks "500mg" when only one of them is found.
     const sources = [];
-    if (terms.length) sources.push({ terms, text: row => fold(row.join('\n')) });
+    if (terms.length) sources.push({ terms, text: whole });
     for (const f of filters) {
       if (f.terms && f.terms.length) sources.push({ terms: f.terms, text: row => fold(row[f.c] || '') });
     }
@@ -320,34 +327,43 @@ function span(cls, text, width) {
 
 function renderHead() {
   head.replaceChildren(span('num', '#', numWidth));
-  state.order.forEach(c => {
+  shown().forEach(c => {
     const name = header[c];
     const el = span('th', name + (state.col === c ? (state.dir > 0 ? ' ▲' : ' ▼') : ''), widths[c]);
     el.title = name;
     el.dataset.c = c;
     const grip = document.createElement('i');
     grip.dataset.grip = c;
-    el.append(grip);
+    const tick = document.createElement('input');
+    tick.type = 'checkbox';
+    tick.className = 'tick';
+    tick.title = 'Select column';
+    tick.dataset.pick = c;
+    tick.checked = chosen.has(c);
+    el.classList.toggle('chosen', tick.checked);
+    el.append(tick, grip);
     head.append(el);
   });
-  const total = widths.reduce((a, b) => a + b, numWidth);
+  const total = shown().reduce((sum, c) => sum + widths[c], numWidth);
   head.style.width = filterRow.style.width = body.style.width = wide.style.width = total + 'px';
   resetButton.hidden = state.order.every((c, i) => c === i);
   renderFilters();
+  renderColumnTools();
 }
 
 // Inputs are only rebuilt on load and reorder, so typing keeps its focus.
 function renderFilters() {
-  if (filterRow.children.length !== header.length + 1) {
+  const columns = shown();
+  if (filterRow.children.length !== columns.length + 1) {
     filterRow.replaceChildren(span('num', '', numWidth));
-    state.order.forEach(c => {
+    columns.forEach(c => {
       const input = document.createElement('input');
       input.dataset.f = c;
       input.placeholder = 'filter';
       filterRow.append(input);
     });
   }
-  state.order.forEach((c, i) => {
+  columns.forEach((c, i) => {
     const input = filterRow.children[i + 1];
     input.style.width = widths[c] + 'px';
     if (input !== document.activeElement) input.value = state.f[c] || '';
@@ -377,7 +393,7 @@ function render() {
     el.className = k % 2 ? 'row odd' : 'row';
     el.style.top = offset + (k - first) * ROW + 'px';
     el.append(span('num', i + 1, numWidth));
-    for (const c of state.order) {
+    for (const c of shown()) {
       const td = span('td', '', widths[c]);
       paint(td, rows[i][c] || '', c, Math.floor((widths[c] - 16) / 9)); // 9px: capitals are wide
       td.dataset.r = i;
@@ -683,10 +699,11 @@ function endMove(drop) {
   document.body.classList.remove('dragging');
   columnShade.hidden = dropLine.hidden = true;
   const order = [...state.order];
-  const from = order.indexOf(c);
-  if (drop) {
-    order.splice(from, 1);
-    order.splice(to > from ? to - 1 : to, 0, c);
+  const visible = shown(), before = visible[to]; // undefined: after the last one
+  if (drop && before !== c) {
+    order.splice(order.indexOf(c), 1);
+    const last = visible.filter(column => column !== c).pop();
+    order.splice(before === undefined ? order.indexOf(last) + 1 : order.indexOf(before), 0, c);
   }
   setOrder(order);
   // Cleared a tick later so the click that follows does not sort.
@@ -759,7 +776,7 @@ body.addEventListener('mouseover', e => {
 body.addEventListener('mouseleave', () => { copyCell.remove(); copyRow.remove(); });
 
 // Tab-separated, in the order shown, so it pastes into spreadsheet columns.
-const rowText = r => state.order
+const rowText = r => shown()
   .map(c => rows[r][c] || '')
   .map(v => /[\t\r\n]|^"/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)
   .join('\t');
@@ -822,20 +839,27 @@ function pick(...els) {
 
 function closeMenu() {
   menu.hidden = true;
+  menu.classList.remove('columns');
   pick();
 }
 
-function addItem(label, outlined, text) {
+function addItem(label, action, outlined = []) {
   const item = document.createElement('div');
   item.className = 'item';
   item.textContent = label;
   item.addEventListener('mouseenter', () => pick(...outlined));
   item.addEventListener('mouseleave', () => pick());
   item.addEventListener('click', () => {
-    vscode.postMessage({ type: 'copy', text });
     closeMenu();
+    action();
   });
   menu.append(item);
+}
+
+function openMenu(x, y) {
+  menu.hidden = false;
+  menu.style.left = Math.max(0, Math.min(x, innerWidth - menu.offsetWidth - 4)) + 'px';
+  menu.style.top = Math.max(0, Math.min(y, innerHeight - menu.offsetHeight - 4)) + 'px';
 }
 
 body.addEventListener('contextmenu', e => {
@@ -846,20 +870,138 @@ body.addEventListener('contextmenu', e => {
   const r = +row.querySelector('.td').dataset.r;
   const selection = String(getSelection());
   menu.replaceChildren();
-  if (selection) addItem('Copy selection', [], selection);
-  if (td) addItem('Copy cell', [td], rows[r][+td.dataset.c] || '');
-  addItem('Copy row', [row], rowText(r));
-  menu.hidden = false;
-  menu.style.left = Math.max(0, Math.min(e.clientX, innerWidth - menu.offsetWidth - 4)) + 'px';
-  menu.style.top = Math.max(0, Math.min(e.clientY, innerHeight - menu.offsetHeight - 4)) + 'px';
+  const copyItem = (label, text, outlined) =>
+    addItem(label, () => vscode.postMessage({ type: 'copy', text }), outlined);
+  if (selection) copyItem('Copy selection', selection);
+  if (td) copyItem('Copy cell', rows[r][+td.dataset.c] || '', [td]);
+  copyItem('Copy row', rowText(r), [row]);
+  openMenu(e.clientX, e.clientY);
+});
+
+// Hiding columns: right-click a header, or tick several and use the bar that appears.
+// Hidden columns are saved per header row, like the order.
+function setHidden(list) {
+  state.hidden = list;
+  chosen.clear();
+  // A filter or sort on a hidden column would change the rows out of sight.
+  for (const c of list) delete state.f[c];
+  if (list.includes(state.col)) state.col = -1;
+  if (selected && list.includes(selected.c)) selected = null;
+  vscode.postMessage({ type: 'hidden', key: JSON.stringify(header), hidden: list.length ? list : null });
+  filterRow.replaceChildren();
+  update();
+  render();
+  save();
+}
+
+// At least one column always stays.
+const canHide = list => list.length < shown().length;
+const hide = list => { if (canHide(list)) setHidden([...state.hidden, ...list]); };
+
+const hiddenButton = document.createElement('button');
+hiddenButton.id = 'show-hidden';
+hiddenButton.hidden = true;
+resetButton.before(hiddenButton);
+// A checkbox per column, ticked when it is on screen. Stays open to change several.
+function listColumns() {
+  menu.replaceChildren();
+  menu.classList.add('columns');
+  const all = document.createElement('div');
+  all.className = 'item';
+  all.textContent = 'Show all columns';
+  all.addEventListener('click', () => { setHidden([]); listColumns(); });
+  menu.append(all);
+  for (const c of state.order) {
+    const item = document.createElement('label');
+    item.className = 'item';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = !state.hidden.includes(c);
+    box.disabled = box.checked && !canHide([c]);
+    box.addEventListener('change', () => {
+      const top = menu.scrollTop;
+      if (box.checked) setHidden(state.hidden.filter(x => x !== c));
+      else hide([c]);
+      listColumns();
+      menu.scrollTop = top;
+    });
+    item.append(box, header[c] || `column ${c + 1}`);
+    menu.append(item);
+  }
+}
+hiddenButton.addEventListener('click', () => {
+  listColumns();
+  const box = hiddenButton.getBoundingClientRect();
+  openMenu(box.left, box.bottom + 2);
+});
+
+// Covers the toolbar while columns are ticked, so the table does not move under the pointer.
+const columnBar = document.createElement('div');
+columnBar.id = 'column-bar';
+columnBar.hidden = true;
+document.body.append(columnBar);
+const columnCount = document.createElement('span');
+const barButton = (label, action) => {
+  const button = document.createElement('button');
+  button.textContent = label;
+  button.addEventListener('click', action);
+  return button;
+};
+// The unticked columns beyond the leftmost (-1) or rightmost (1) ticked one.
+function beyond(side) {
+  const columns = shown();
+  const at = columns.map((c, i) => chosen.has(c) ? i : -1).filter(i => i >= 0);
+  return side < 0 ? columns.slice(0, at[0]) : columns.slice(at[at.length - 1] + 1);
+}
+const tickAll = list => { list.forEach(c => chosen.add(c)); renderHead(); };
+const untickAll = () => { chosen.clear(); renderHead(); };
+const leftButton = barButton('← Select all left', () => tickAll(beyond(-1)));
+const rightButton = barButton('Select all right →', () => tickAll(beyond(1)));
+const hideButton = barButton('Hide', () => hide([...chosen]));
+columnBar.append(columnCount, leftButton, rightButton, hideButton, barButton('Cancel', untickAll));
+
+function renderColumnTools() {
+  hiddenButton.hidden = !state.hidden.length;
+  hiddenButton.textContent = `${state.hidden.length} hidden ▾`;
+  columnBar.hidden = !chosen.size;
+  if (!chosen.size) return;
+  columnBar.style.minHeight = $('bar').offsetHeight + 'px';
+  columnCount.textContent = `${chosen.size} column${chosen.size > 1 ? 's' : ''} selected`;
+  leftButton.disabled = !beyond(-1).length;
+  rightButton.disabled = !beyond(1).length;
+  hideButton.disabled = !canHide([...chosen]);
+  hideButton.title = hideButton.disabled ? 'At least one column must stay' : '';
+}
+
+head.addEventListener('change', e => {
+  const c = e.target.dataset.pick;
+  if (c === undefined) return;
+  e.target.checked ? chosen.add(+c) : chosen.delete(+c);
+  renderHead();
+});
+head.addEventListener('contextmenu', e => {
+  const th = e.target.closest('.th');
+  if (!th) return;
+  e.preventDefault();
+  const c = +th.dataset.c;
+  const list = chosen.has(c) ? [...chosen] : [c];
+  menu.replaceChildren();
+  if (canHide(list)) addItem(list.length > 1 ? `Hide ${list.length} columns` : 'Hide column', () => hide(list));
+  if (state.hidden.length) addItem('Show all columns', () => setHidden([]));
+  if (menu.children.length) openMenu(e.clientX, e.clientY);
+});
+window.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && chosen.size && menu.hidden && e.target.tagName !== 'INPUT') untickAll();
 });
 menu.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('pointerdown', e => { if (!menu.contains(e.target)) closeMenu(); }, true);
 window.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
 window.addEventListener('blur', closeMenu);
 window.addEventListener('resize', closeMenu);
-scroller.addEventListener('scroll', closeMenu);
-table.addEventListener('scroll', closeMenu);
+// The column list stays through scrolls: showing or hiding a column causes them.
+for (const area of [scroller, table]) {
+  area.addEventListener('scroll', () => { if (!menu.classList.contains('columns')) closeMenu(); });
+}
 
 window.addEventListener('keydown', e => {
   const mod = e.ctrlKey || e.metaKey;
@@ -879,7 +1021,7 @@ $('browser').addEventListener('click', () => {
 
 window.addEventListener('message', ({ data }) => {
   if (data.type === 'data') {
-    try { load(data.bytes, data.tsv, data.orders); }
+    try { load(data.bytes, data.tsv, data.orders, data.hidden); }
     catch (err) { info.textContent = 'Could not read file: ' + err.message; }
   }
   if (data.type === 'error') info.textContent = data.message;

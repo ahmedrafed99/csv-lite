@@ -14,6 +14,8 @@ Read-only table view for `.csv` and `.tsv` files. No dependencies, no build step
   `>1 <10` range, `=` empty, `!=` not empty. Accents and case are ignored; matches are highlighted
 - Typing `@` in a column filter suggests column names (arrows, then Enter, Tab or click)
 - Search all columns (Ctrl+F), click a header to sort, drag its edge to resize
+- Right-click a header to hide its column. Hover a header for a checkbox: tick some, then pick
+  "Select all left" or "right" and Hide. "N hidden" in the toolbar brings them back
 - Drag a header to move its column (Esc cancels); "Reset columns" restores the file order.
   The order is remembered for all files with the same header row
 - Click a cell to see the full value, Ctrl+C to copy it; double-click selects the whole cell
@@ -30,6 +32,6 @@ Read-only table view for `.csv` and `.tsv` files. No dependencies, no build step
     git clone https://github.com/ahmedrafed99/csv-lite.git
     cd csv-lite
     npx @vscode/vsce package
-    code --install-extension csv-lite-0.11.0.vsix
+    code --install-extension csv-lite-0.12.0.vsix
 
 Uninstall: `code --uninstall-extension local.csv-lite`
