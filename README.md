@@ -6,7 +6,8 @@ Read-only table view for `.csv` and `.tsv` files. No dependencies, no build step
 
 - Detects `,` `;` tab and `|` delimiters; reads UTF-8 and Windows-1252
 - Search and filters match all the words you type, in any order; `"quotes"` keep a phrase
-  together; `30ml` also finds `30 ml`
+  together; `30ml` also finds `30 ml`; a single letter such as `s` only matches on its own,
+  not inside a word
 - "Match all words" tickbox: untick it to also see rows with only some of your words,
   ranked so the ones containing the most words come first
 - Filter each column: `text` contains, `=text` exact, `!text` excludes, `!=text` not exactly,
@@ -32,6 +33,6 @@ Read-only table view for `.csv` and `.tsv` files. No dependencies, no build step
     git clone https://github.com/ahmedrafed99/csv-lite.git
     cd csv-lite
     npx @vscode/vsce package
-    code --install-extension csv-lite-0.12.0.vsix
+    code --install-extension csv-lite-0.13.0.vsix
 
 Uninstall: `code --uninstall-extension local.csv-lite`

@@ -36,6 +36,8 @@ function toTerms(query) {
         return new RegExp(`(?<![\\d.,])${number} *${size[2]}(?![a-z])`, 'g');
       }
       const word = m[1] === undefined ? m[0] : m[1];
+      // A single letter is a word of its own: "s" finds "Expert S", not "Isispharma".
+      if (/^\p{L}$/u.test(word)) return new RegExp(`(?<![\\p{L}\\p{N}])${word}(?![\\p{L}\\p{N}])`, 'gu');
       return word && new RegExp(escape(word), 'g');
     })
     .filter(Boolean);
