@@ -671,7 +671,7 @@ window.addEventListener('resize', hideSuggest);
 
 // Columns with few repeated values (a type, a category) get a list of those values to tick.
 // Registered before the Escape handler that clears a filter, so Esc closes the list first.
-const MAX_CHOICES = 30;
+const MAX_CHOICES = 300;
 let choices = []; // per column: [{ key, label }] or null
 function findChoices() {
   choices = header.map((_, c) => {
@@ -685,7 +685,7 @@ function findChoices() {
         seen.set(key, v.trim());
       }
     }
-    return seen.size >= 2 && seen.size * 2 <= rows.length ? [...seen].map(([key, label]) => ({ key, label })) : null;
+    return seen.size >= 2 && seen.size * 20 <= rows.length ? [...seen].map(([key, label]) => ({ key, label })) : null;
   });
 }
 
@@ -725,8 +725,11 @@ function countChoices(c) {
 
 function drawPick() {
   const input = pickFor, c = +input.dataset.f;
-  const on = ticked(state.f[c]);
-  const list = [...choices[c]].sort((a, b) => (pickCounts.get(b.key) || 0) - (pickCounts.get(a.key) || 0));
+  const on = ticked(input.value); // the typed text: state.f is updated after this runs
+  // Typing after the last "|" narrows the list: "=cr" shows the values containing "cr".
+  const text = input.value;
+  const part = text[0] === '=' && text[1] !== '@' ? fold(text.slice(1).split('|').pop().trim()) : '';
+  const list = choices[c].filter(x => !part || x.key.includes(part)).sort((a, b) => (pickCounts.get(b.key) || 0) - (pickCounts.get(a.key) || 0));
   picklist.replaceChildren(...list.map(({ key, label }) => {
     const item = document.createElement('div');
     item.className = 'item' + (pickCounts.get(key) ? '' : ' none');
@@ -765,7 +768,7 @@ picklist.addEventListener('mousedown', e => {
   const item = e.target.closest('.item');
   if (!item || e.button !== 0 || !pickFor) return;
   const input = pickFor, c = +input.dataset.f;
-  const on = ticked(state.f[c]);
+  const on = ticked(input.value);
   if (on.has(item.dataset.key)) on.delete(item.dataset.key); else on.add(item.dataset.key);
   const label = key => (choices[c].find(x => x.key === key) || { label: key }).label;
   // Keep the list's order, so the text reads the same however the values were ticked.
