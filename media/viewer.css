@@ -75,6 +75,8 @@ button.plain:hover { background: var(--vscode-toolbar-hoverBackground, rgba(128,
 #picklist input { margin: 0; accent-color: var(--vscode-focusBorder, #007fd4); pointer-events: none; }
 #picklist .name { flex: 1; }
 #picklist .n { opacity: .6; }
+.td.counted { padding-right: 64px; }
+.td .cnt { position: absolute; right: 8px; top: 0; opacity: .6; }
 #frame { flex: 1; min-height: 0; position: relative; display: flex; }
 #table { flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; }
 #wide { display: flex; flex-direction: column; height: 100%; }

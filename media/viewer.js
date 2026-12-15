@@ -14,6 +14,7 @@ const MAX_HEIGHT = 15e6;   // browsers cap element height; scale scrolling past 
 const state = Object.assign({ q: '', all: true, f: {}, order: [], hidden: [], col: -1, dir: 1, top: 0, left: 0 }, vscode.getState());
 let header = [], rows = [], view = [], widths = [], numWidth = 50;
 let selected = null;
+let dcol = -1, dcount = null; // distinct(): the column, and how many rows each shown row stands for
 let marks = { all: [], cols: {} }; // what to highlight
 const chosen = new Set(); // columns ticked in the header
 // The columns on screen, in display order.
@@ -48,6 +49,12 @@ const hits = (folded, terms) => terms.reduce((n, t) => n + (folded.search(t) !==
 
 // Parse a column filter into a cell test and what to highlight in matching cells.
 function parseFilter(text) {
+  // "distinct()" shows one row per value of this column; "distinct(cr)" first narrows to cells matching "cr".
+  const dis = text.match(/^distinct\(\s*(.*?)\s*\)?$/i);
+  if (dis && /\)\s*$/.test(text)) {
+    const inner = dis[1] ? parseFilter(dis[1]) : null;
+    return { test: inner ? inner.test : () => true, mark: inner && inner.mark, terms: inner && inner.terms, distinct: true };
+  }
   // One or more number conditions, all required: ">5", or a range such as ">1 <10".
   if (/^(?:(?:>=|<=|>|<)\s*-?\d+(?:[.,]\d+)?\s*)+$/.test(text)) {
     const tests = [...text.matchAll(/(>=|<=|>|<)\s*(-?\d+(?:[.,]\d+)?)/g)].map(([, op, number]) => {
@@ -334,6 +341,21 @@ function update() {
     });
     view.sort((a, b) => scores[b] - scores[a] || rarity[b] - rarity[a] || a - b);
   }
+  // distinct(): keep the first row of each value; the most common values come first.
+  dcol = -1; dcount = null;
+  const dis = filters.find(f => f.distinct);
+  if (dis) {
+    const seen = new Map(), kept = [];
+    for (const i of view) {
+      const key = fold((rows[i][dis.c] || '').trim());
+      const entry = seen.get(key);
+      if (entry) entry.n++; else { const e = { n: 1 }; seen.set(key, e); kept.push([i, e]); }
+    }
+    dcol = dis.c;
+    dcount = new Map(kept.map(([i, e]) => [i, e.n]));
+    view = kept.map(([i]) => i);
+    if (col < 0 && !ranked) view.sort((a, b) => dcount.get(b) - dcount.get(a) || a - b);
+  }
   if (col >= 0) {
     const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
     view.sort((a, b) => {
@@ -348,6 +370,7 @@ function update() {
   clearButton.hidden = !filtered;
   info.textContent = (filtered ? `${view.length.toLocaleString()} of ` : '') +
     `${rows.length.toLocaleString()} rows · ${header.length} columns` +
+    (dis ? ` · distinct ${header[dis.c].trim()}` : '') +
     (ranked ? ' · best matches first' : '');
   renderHead();
   showCell();
@@ -465,6 +488,13 @@ function render() {
     for (const c of shown()) {
       const td = span('td', '', widths[c]);
       paint(td, rows[i][c] || '', c, Math.floor((widths[c] - 16) / 9)); // 9px: capitals are wide
+      if (c === dcol && dcount) {
+        td.classList.add('counted');
+        const n = document.createElement('span');
+        n.className = 'cnt';
+        n.textContent = dcount.get(i).toLocaleString();
+        td.append(n);
+      }
       td.dataset.r = i;
       td.dataset.c = c;
       if (selected && selected.r === i && selected.c === c) td.classList.add('sel');
@@ -1180,6 +1210,11 @@ head.addEventListener('contextmenu', e => {
   const list = chosen.has(c) ? [...chosen] : [c];
   menu.replaceChildren();
   if (canHide(list)) addItem(list.length > 1 ? `Hide ${list.length} columns` : 'Hide column', () => hide(list));
+  if (list.length === 1) addItem('Show distinct values', () => {
+    state.f[c] = 'distinct()';
+    clearTimeout(timer);
+    apply();
+  });
   if (state.hidden.length) addItem('Show all columns', () => setHidden([]));
   if (menu.children.length) openMenu(e.clientX, e.clientY);
 });
@@ -1221,6 +1256,7 @@ const HELP = `<h2>CSV Lite help</h2>
 <table>
 <tr><td><code>text</code></td><td>cell contains the words</td></tr>
 <tr><td><code>&gt;0.9</code> <code>&lt;=5</code> <code>&gt;1 &lt;10</code></td><td>number conditions, all must hold</td></tr>
+<tr><td><code>distinct()</code></td><td>one row per different value of this column (the first one in the file), most common first, with the number of rows it stands for. <code>distinct(cr)</code> first keeps cells containing "cr". Also in the column's right-click menu. Clear the box to go back.</td></tr>
 <tr><td><code>=a|b</code></td><td>cell equals any of the values. Columns with few repeated values (a type, a category) show a list to tick when you click their filter.</td></tr>
 <tr><td><code>=text</code> / <code>!=text</code></td><td>cell equals / does not equal the text exactly</td></tr>
 <tr><td><code>!text</code></td><td>cell does not contain the text</td></tr>
