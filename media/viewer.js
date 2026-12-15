@@ -72,6 +72,11 @@ function parseFilter(text) {
     const q = fold(text.slice(2));
     return { test: v => fold(v) !== q };
   }
+  // "=a|b" matches cells equal to any of the values (an empty one means empty cells).
+  if (text[0] === '=' && text.includes('|')) {
+    const set = new Set(text.slice(1).split('|').map(v => fold(v.trim())));
+    return { test: v => set.has(fold(v.trim())), mark: { whole: true } };
+  }
   if (text[0] === '=') {
     const q = fold(text.slice(1));
     return { test: v => fold(v) === q, mark: { whole: true } };
@@ -248,6 +253,7 @@ function load(bytes, tsv, orders = {}, hidden = {}) {
   manual.clear();
   widths = header.map((h, c) => fitWidth(c, []));
   numWidth = numFit(rows.length);
+  findChoices();
   selected = null;
   showCell();
   search.value = state.q;
@@ -397,6 +403,7 @@ function renderFilters() {
   columns.forEach((c, i) => {
     const input = filterRow.children[i + 1];
     input.style.width = widths[c] + 'px';
+    input.classList.toggle('pick', !!(choices[c]));
     if (input !== document.activeElement) input.value = state.f[c] || '';
     input.classList.toggle('on', !!state.f[c]);
     input.classList.toggle('ref', !!parseFilter(state.f[c] || '').ref);
@@ -661,6 +668,126 @@ suggest.addEventListener('mousedown', e => {
 });
 table.addEventListener('scroll', hideSuggest);
 window.addEventListener('resize', hideSuggest);
+
+// Columns with few repeated values (a type, a category) get a list of those values to tick.
+// Registered before the Escape handler that clears a filter, so Esc closes the list first.
+const MAX_CHOICES = 30;
+let choices = []; // per column: [{ key, label }] or null
+function findChoices() {
+  choices = header.map((_, c) => {
+    const seen = new Map();
+    for (const row of rows) {
+      const v = row[c] || '';
+      if (v.includes('|')) return null;
+      const key = fold(v.trim());
+      if (!seen.has(key)) {
+        if (seen.size >= MAX_CHOICES) return null;
+        seen.set(key, v.trim());
+      }
+    }
+    return seen.size >= 2 && seen.size * 2 <= rows.length ? [...seen].map(([key, label]) => ({ key, label })) : null;
+  });
+}
+
+const picklist = document.createElement('div');
+picklist.id = 'picklist';
+picklist.hidden = true;
+document.body.append(picklist);
+let pickFor = null, pickCounts = null;
+const hidePick = () => { picklist.hidden = true; pickFor = null; };
+
+// Values currently ticked in a filter: "=a|b" (or a plain "=a").
+function ticked(text) {
+  if (!text || text[0] !== '=' || text[1] === '@') return new Set();
+  return new Set(text.slice(1).split('|').map(v => fold(v.trim())));
+}
+
+// How many rows have each value, given the search and the filters of the other columns.
+function countChoices(c) {
+  const others = Object.entries(state.f).filter(([col, text]) => text && +col !== c)
+    .map(([col, text]) => ({ c: +col, ...parseFilter(text) }));
+  const expr = parseExpr(state.q);
+  const terms = expr && expr.test ? [] : toTerms(state.q);
+  const unseen = new Set(state.hidden);
+  const counts = new Map();
+  for (const row of rows) {
+    if (expr && expr.test && !expr.test(row)) continue;
+    if (!others.every(f => f.test(row[f.c] || '', row))) continue;
+    if (terms.length) {
+      const text = fold(row.filter((_, i) => !unseen.has(i)).join('\n'));
+      if (state.all ? !hasAll(text, terms) : !hits(text, terms)) continue;
+    }
+    const key = fold((row[c] || '').trim());
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return counts;
+}
+
+function drawPick() {
+  const input = pickFor, c = +input.dataset.f;
+  const on = ticked(state.f[c]);
+  const list = [...choices[c]].sort((a, b) => (pickCounts.get(b.key) || 0) - (pickCounts.get(a.key) || 0));
+  picklist.replaceChildren(...list.map(({ key, label }) => {
+    const item = document.createElement('div');
+    item.className = 'item' + (pickCounts.get(key) ? '' : ' none');
+    item.dataset.key = key;
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = on.has(key);
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = label || '(empty)';
+    const n = document.createElement('span');
+    n.className = 'n';
+    n.textContent = (pickCounts.get(key) || 0).toLocaleString();
+    item.append(box, name, n);
+    return item;
+  }));
+}
+
+function showPick(input) {
+  const c = +input.dataset.f;
+  const text = input.value;
+  if (!choices[c] || (text && (text[0] !== '=' || text[1] === '@'))) return hidePick();
+  hideTip();
+  if (pickFor !== input) { pickFor = input; pickCounts = countChoices(c); }
+  drawPick();
+  picklist.hidden = false;
+  const box = input.getBoundingClientRect();
+  picklist.style.minWidth = box.width + 'px';
+  picklist.style.left = Math.max(0, Math.min(box.left, innerWidth - picklist.offsetWidth - 8)) + 'px';
+  picklist.style.top = box.bottom + 2 + 'px';
+}
+
+// mousedown, not click: the input must keep its focus.
+picklist.addEventListener('mousedown', e => {
+  e.preventDefault();
+  const item = e.target.closest('.item');
+  if (!item || e.button !== 0 || !pickFor) return;
+  const input = pickFor, c = +input.dataset.f;
+  const on = ticked(state.f[c]);
+  if (on.has(item.dataset.key)) on.delete(item.dataset.key); else on.add(item.dataset.key);
+  const label = key => (choices[c].find(x => x.key === key) || { label: key }).label;
+  // Keep the list's order, so the text reads the same however the values were ticked.
+  const keys = choices[c].map(x => x.key).filter(k => on.has(k));
+  const text = keys.length ? '=' + keys.map(label).join('|') : '';
+  input.value = text;
+  if (text) state.f[c] = text; else delete state.f[c];
+  clearTimeout(timer);
+  apply();
+  drawPick();
+});
+filterRow.addEventListener('click', e => { if (e.target.tagName === 'INPUT') showPick(e.target); });
+filterRow.addEventListener('input', e => showPick(e.target));
+filterRow.addEventListener('focusout', hidePick);
+filterRow.addEventListener('keydown', e => {
+  if (picklist.hidden || e.key !== 'Escape') return;
+  hidePick();
+  e.preventDefault();
+  e.stopImmediatePropagation();
+});
+table.addEventListener('scroll', hidePick);
+window.addEventListener('resize', hidePick);
 
 search.addEventListener('input', () => { state.q = search.value; applySoon(); });
 allBox.addEventListener('change', () => { state.all = allBox.checked; apply(); });
@@ -1091,6 +1218,7 @@ const HELP = `<h2>CSV Lite help</h2>
 <table>
 <tr><td><code>text</code></td><td>cell contains the words</td></tr>
 <tr><td><code>&gt;0.9</code> <code>&lt;=5</code> <code>&gt;1 &lt;10</code></td><td>number conditions, all must hold</td></tr>
+<tr><td><code>=a|b</code></td><td>cell equals any of the values. Columns with few repeated values (a type, a category) show a list to tick when you click their filter.</td></tr>
 <tr><td><code>=text</code> / <code>!=text</code></td><td>cell equals / does not equal the text exactly</td></tr>
 <tr><td><code>!text</code></td><td>cell does not contain the text</td></tr>
 <tr><td><code>!=</code></td><td>cell is not empty</td></tr>
