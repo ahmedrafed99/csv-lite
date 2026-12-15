@@ -14,7 +14,10 @@ const markup = inBrowser => `<div id="bar">
   <button id="reset" hidden>Reset columns</button>
   <button id="browser"${inBrowser ? ' hidden' : ''}>Open in browser</button>
   <button id="astext"${inBrowser ? ' hidden' : ''}>Open as text</button>
+  <button id="more" class="plain" title="More">&#8942;</button>
+  <div id="moremenu" hidden><button id="helpitem" class="plain">Help &amp; documentation</button></div>
 </div>
+<div id="help" hidden><div id="helpbox"><button id="helpclose" class="plain" title="Close">&times;</button><div id="helptext"></div></div></div>
 <div id="frame"><div id="table"><div id="wide"><div id="sticky"><div id="head"></div><div id="filters"></div></div><div id="scroller" tabindex="0"><div id="body"></div></div></div></div><div id="vbar"><div id="thumb"></div></div></div>
 <div id="cell"></div>`;
 

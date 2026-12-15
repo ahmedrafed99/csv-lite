@@ -26,6 +26,34 @@ button {
   color: var(--vscode-button-foreground, #fff);
   background: var(--vscode-button-background, #0e639c);
 }
+button.plain { color: inherit; background: none; }
+button.plain:hover { background: var(--vscode-toolbar-hoverBackground, rgba(128,128,128,.25)); }
+#more { font-size: 18px; line-height: 1; padding: 3px 8px; }
+#bar { position: relative; }
+#moremenu {
+  position: absolute; top: 100%; right: 8px; z-index: 20; padding: 3px;
+  background: var(--vscode-menu-background, #252526);
+  border: 1px solid var(--vscode-menu-border, #454545);
+  box-shadow: 0 2px 8px rgba(0,0,0,.4);
+}
+#moremenu button { display: block; width: 100%; text-align: left; white-space: nowrap; padding: 5px 14px; }
+#search.expr { border-color: var(--vscode-focusBorder, #007fd4); }
+#search.bad { border-color: #f14c4c; }
+#help { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; }
+#help[hidden] { display: none; }
+#helpbox {
+  position: relative; width: min(680px, 92vw); max-height: 85vh; overflow: auto; padding: 14px 22px 18px;
+  background: var(--vscode-editorWidget-background, #252526);
+  border: 1px solid var(--vscode-editorWidget-border, #454545);
+}
+#helpclose { position: absolute; top: 6px; right: 8px; font-size: 20px; line-height: 1; padding: 2px 8px; }
+#helptext h2 { margin: 4px 0 10px; font-size: 16px; }
+#helptext h3 { margin: 16px 0 6px; font-size: 13px; }
+#helptext p { margin: 4px 0; opacity: .85; }
+#helptext table { border-collapse: collapse; width: 100%; }
+#helptext td { padding: 3px 10px 3px 0; vertical-align: top; border-bottom: 1px solid var(--vscode-editorWidget-border, #3a3a3a); }
+#helptext td:first-child { white-space: nowrap; }
+#helptext code { font-family: var(--vscode-editor-font-family, Consolas, monospace); background: rgba(128,128,128,.2); padding: 0 4px; border-radius: 3px; }
 #frame { flex: 1; min-height: 0; position: relative; display: flex; }
 #table { flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; }
 #wide { display: flex; flex-direction: column; height: 100%; }

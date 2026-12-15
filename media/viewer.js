@@ -84,6 +84,33 @@ function parseFilter(text) {
   return { test: v => hasAll(fold(v), terms), mark: { terms }, terms };
 }
 
+// Row test typed in the search box: "name[1] = matched_name[1]" (or "!="). [n] is the nth word
+// (1-based, negative counts from the end); without it the whole cell is compared.
+// Returns { test } when it is one, { bad: true } when it looks like one but a column is unknown,
+// and null for ordinary text (which is then a normal search).
+function parseExpr(text) {
+  const m = text.match(/^\s*(.+?)\s*(!=|=)\s*(.+?)\s*$/);
+  if (!m) return null;
+  const operand = s => {
+    const p = s.match(/^(.+?)\s*(?:\[\s*(-?\d+)\s*\])?$/);
+    const col = header.findIndex(name => fold(name.trim()) === fold(p[1].trim()));
+    return { col, idx: p[2] === undefined ? 0 : Number(p[2]), has: p[2] !== undefined };
+  };
+  const a = operand(m[1]), b = operand(m[3]);
+  if (a.col < 0 || b.col < 0) return a.has || b.has ? { bad: true } : null;
+  const get = (row, o) => {
+    const v = row[o.col] || '';
+    if (!o.has) return fold(v.trim());
+    const words = v.trim().split(/\s+/).filter(Boolean);
+    return o.idx === 0 ? undefined : fold(words[o.idx > 0 ? o.idx - 1 : words.length + o.idx] ?? '') || undefined;
+  };
+  const not = m[2] === '!=';
+  return { test: row => {
+    const x = get(row, a), y = get(row, b);
+    return (x !== undefined && x !== '' && x === y) !== not;
+  } };
+}
+
 // [start, end] positions in the original string where any of the terms occurs.
 function find(value, terms) {
   let folded = '';
@@ -235,7 +262,10 @@ function load(bytes, tsv, orders = {}, hidden = {}) {
 
 // Rebuild the list of visible row indexes (search, column filters, then sort).
 function update() {
-  const terms = toTerms(state.q);
+  const expr = parseExpr(state.q);
+  search.classList.toggle('expr', !!(expr && expr.test));
+  search.classList.toggle('bad', !!(expr && expr.bad));
+  const terms = expr && expr.test ? [] : toTerms(state.q);
   const filters = Object.entries(state.f).filter(([, text]) => text)
     .map(([c, text]) => ({ c: +c, ...parseFilter(text) }));
   marks = { all: terms, cols: {} };
@@ -250,6 +280,7 @@ function update() {
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
     let score = 0, keep = true;
+    if (expr && expr.test && !expr.test(row)) continue;
     for (const f of filters) {
       const v = row[f.c] || '';
       if (loose && f.terms && f.terms.length) {
@@ -307,7 +338,7 @@ function update() {
       return diff * dir;
     });
   }
-  const filtered = terms.length > 0 || filters.length > 0;
+  const filtered = terms.length > 0 || filters.length > 0 || !!(expr && expr.test);
   clearButton.hidden = !filtered;
   info.textContent = (filtered ? `${view.length.toLocaleString()} of ` : '') +
     `${rows.length.toLocaleString()} rows · ${header.length} columns` +
@@ -1042,6 +1073,39 @@ window.addEventListener('keydown', e => {
     vscode.postMessage({ type: 'copy', text: rows[selected.r][selected.c] || '' });
   }
 });
+
+// ⋮ menu and the help panel.
+const moreMenu = $('moremenu'), helpPanel = $('help');
+const HELP = `<h2>CSV Lite help</h2>
+<h3>Search box (top)</h3>
+<p>Type words: rows must contain all of them (or any, if "Match all words" is unticked). <code>"quoted words"</code> stay together. Accents and case are ignored.</p>
+<h3>Compare two columns in the search box</h3>
+<table>
+<tr><td><code>colA[1] = colB[1]</code></td><td>first word of column <code>colA</code> equals first word of column <code>colB</code> (use your own column names)</td></tr>
+<tr><td><code>colA[1] != colB[1]</code></td><td>the first words differ</td></tr>
+<tr><td><code>colA = colB</code></td><td>whole cells compared</td></tr>
+<tr><td><code>[n]</code></td><td>nth word, counting from 1. <code>[-1]</code> is the last word.</td></tr>
+</table>
+<p>Column names are not case-sensitive. A missing or empty word never equals anything, so <code>=</code> hides the row and <code>!=</code> shows it. The box gets a blue outline when it is read as a comparison, and red when it looks like one but a column name is unknown. Anything else is a normal text search. Works together with the column filters.</p>
+<h3>Column filters (row under the header)</h3>
+<table>
+<tr><td><code>text</code></td><td>cell contains the words</td></tr>
+<tr><td><code>&gt;0.9</code> <code>&lt;=5</code> <code>&gt;1 &lt;10</code></td><td>number conditions, all must hold</td></tr>
+<tr><td><code>=text</code> / <code>!=text</code></td><td>cell equals / does not equal the text exactly</td></tr>
+<tr><td><code>!text</code></td><td>cell does not contain the text</td></tr>
+<tr><td><code>!=</code></td><td>cell is not empty</td></tr>
+<tr><td><code>=@column</code> / <code>!=@column</code></td><td>cell equals / differs from that column in the same row</td></tr>
+</table>
+<h3>Columns</h3>
+<p>Columns fit the text currently on screen and resize as you scroll. Drag a header edge to set a width by hand. Drag a header to reorder. Tick a header's checkbox to select columns.</p>`;
+$('helptext').innerHTML = HELP;
+const closeHelp = () => { helpPanel.hidden = true; };
+$('more').addEventListener('click', e => { e.stopPropagation(); moreMenu.hidden = !moreMenu.hidden; });
+$('helpitem').addEventListener('click', () => { moreMenu.hidden = true; helpPanel.hidden = false; });
+$('helpclose').addEventListener('click', closeHelp);
+helpPanel.addEventListener('click', e => { if (e.target === helpPanel) closeHelp(); });
+document.addEventListener('click', e => { if (!moreMenu.contains(e.target)) moreMenu.hidden = true; });
+window.addEventListener('keydown', e => { if (e.key === 'Escape') { closeHelp(); moreMenu.hidden = true; } });
 
 $('astext').addEventListener('click', () => vscode.postMessage({ type: 'openAsText' }));
 // The browser page starts from the current search, filters, sort and theme.
