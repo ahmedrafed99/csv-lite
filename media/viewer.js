@@ -218,12 +218,9 @@ function load(bytes, tsv, orders = {}, hidden = {}) {
   filterRow.replaceChildren(); // rebuilt by renderHead
 
   // Size columns from a sample of rows.
-  widths = header.map((h, c) => {
-    let len = h.length + 2;
-    for (let r = 0; r < Math.min(rows.length, 200); r++) len = Math.max(len, (rows[r][c] || '').length);
-    return Math.min(360, Math.max(60, len * 7.5 + 16));
-  });
-  numWidth = Math.max(60, String(rows.length).length * 8 + 36); // number + copy button
+  manual.clear();
+  widths = header.map((h, c) => fitWidth(c, []));
+  numWidth = numFit(rows.length);
   selected = null;
   showCell();
   search.value = state.q;
@@ -365,6 +362,7 @@ function renderFilters() {
       filterRow.append(input);
     });
   }
+  filterRow.children[0].style.width = numWidth + 'px';
   columns.forEach((c, i) => {
     const input = filterRow.children[i + 1];
     input.style.width = widths[c] + 'px';
@@ -373,6 +371,23 @@ function renderFilters() {
     input.classList.toggle('ref', !!parseFilter(state.f[c] || '').ref);
   });
 }
+
+// Columns fit the text currently on screen (up to MAX_COL); scrolling to longer text widens them.
+// A column the user resized by hand keeps its width.
+const MAX_COL = 1200;
+const manual = new Set();
+const measurer = document.createElement('canvas').getContext('2d');
+function fitWidth(c, cells) {
+  measurer.font = getComputedStyle(document.body).font;
+  let px = measurer.measureText(header[c] + ' ▼').width + 24; // header + sort arrow + resize handle
+  // Character count is a cheap proxy for pixel width: only measure the longest few.
+  const longest = cells.slice().sort((x, y) => y.length - x.length).slice(0, 3);
+  for (const v of longest) px = Math.max(px, measurer.measureText(v).width + 16);
+  return Math.min(MAX_COL, Math.max(60, Math.ceil(px)));
+}
+
+// The # column fits the largest row number on screen (digits plus room for the copy button).
+function numFit(n) { return Math.max(48, String(n).length * 8 + 36); }
 
 function render() {
   const height = Math.min(view.length * ROW, MAX_HEIGHT);
@@ -388,8 +403,22 @@ function render() {
     first = Math.max(0, Math.floor(ratio * (view.length - count + 10)));
     offset = Math.min(top, height - count * ROW);
   }
+  const last = Math.min(view.length, first + count);
+  let refit = false;
+  for (const c of shown()) {
+    if (manual.has(c)) continue;
+    const cells = [];
+    for (let k = first; k < last; k++) cells.push(rows[view[k]][c] || '');
+    const w = fitWidth(c, cells);
+    if (w !== widths[c]) { widths[c] = w; refit = true; }
+  }
+  let biggest = 0;
+  for (let k = first; k < last; k++) biggest = Math.max(biggest, view[k] + 1);
+  const nw = numFit(biggest);
+  if (nw !== numWidth) { numWidth = nw; refit = true; }
+  if (refit) renderHead();
   const frag = document.createDocumentFragment();
-  for (let k = first; k < Math.min(view.length, first + count); k++) {
+  for (let k = first; k < last; k++) {
     const i = view[k];
     const el = document.createElement('div');
     el.className = k % 2 ? 'row odd' : 'row';
@@ -631,6 +660,7 @@ head.addEventListener('pointerdown', e => {
 });
 window.addEventListener('pointermove', e => {
   if (!drag) return;
+  manual.add(drag.c);
   widths[drag.c] = Math.max(40, drag.w + e.clientX - drag.x);
   renderHead();
   render();
