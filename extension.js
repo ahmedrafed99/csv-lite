@@ -8,7 +8,8 @@ const PORT = 47800;
 // "inBrowser" hides the buttons that only work inside VS Code.
 const markup = inBrowser => `<div id="bar">
   <input id="search" type="search" placeholder="Search all columns">
-  <label id="allwords" title="Ticked: only rows containing every word. Unticked: rows with any of the words, best matches first."><input type="checkbox" id="all" checked> Match all words</label>
+  <label class="option" title="Ticked: only rows containing every word. Unticked: rows with any of the words, best matches first."><input type="checkbox" id="all" checked> Match all words</label>
+  <label class="option" title="Ticked: a space before what you type means a word starts there, a space after means it ends there."><input type="checkbox" id="spaces"> Spaces count</label>
   <span id="info">Loading…</span>
   <button id="clear" hidden>Clear filters</button>
   <button id="reset" hidden>Reset columns</button>

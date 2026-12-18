@@ -5,13 +5,13 @@ const scroller = $('scroller'), head = $('head'), body = $('body');
 // scroller (inside it) scrolls the rows up and down.
 const table = $('table'), wide = $('wide'), vbar = $('vbar'), thumb = $('thumb');
 const search = $('search'), info = $('info'), cellBar = $('cell');
-const filterRow = $('filters'), clearButton = $('clear'), allBox = $('all');
+const filterRow = $('filters'), clearButton = $('clear'), allBox = $('all'), spacesBox = $('spaces');
 const resetButton = $('reset');
 
 const ROW = 24;            // row height in px, must match viewer.css
 const MAX_HEIGHT = 15e6;   // browsers cap element height; scale scrolling past this
 
-const state = Object.assign({ q: '', all: true, f: {}, order: [], hidden: [], col: -1, dir: 1, top: 0, left: 0 }, vscode.getState());
+const state = Object.assign({ q: '', all: true, spaces: false, f: {}, order: [], hidden: [], col: -1, dir: 1, top: 0, left: 0 }, vscode.getState());
 let header = [], rows = [], view = [], widths = [], numWidth = 50;
 let selected = null;
 let dcol = -1, dcount = null; // distinct(): the column, and how many rows each shown row stands for
@@ -29,17 +29,24 @@ const fold = s => /^[\x00-\x7f]*$/.test(s) ? s.toLowerCase()
 function toTerms(query) {
   const text = fold(query).replace(/(\d)\s+(ml|cl|mg|mcg|kg|gr|g|l)(?![a-z0-9])/g, '$1$2');
   const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // "Spaces count": a space before the whole query starts a word, one after it ends a word.
+  const lead = state.spaces && /^\s/.test(query), trail = state.spaces && /\s$/.test(query);
   return [...text.matchAll(/"([^"]*)"?|[^\s"]+/g)]
-    .map(m => {
+    .map((m, i, all) => {
       const size = m[1] === undefined && m[0].match(/^(\d+(?:[.,]\d+)?)(ml|cl|mg|mcg|kg|gr|g|l)$/);
       if (size) {
         const number = size[1].replace(/[.,]/, '[.,]');
         return new RegExp(`(?<![\\d.,])${number} *${size[2]}(?![a-z])`, 'g');
       }
-      const word = m[1] === undefined ? m[0] : m[1];
-      // A single letter is a word of its own: "s" finds "Expert S", not "Isispharma".
-      if (/^\p{L}$/u.test(word)) return new RegExp(`(?<![\\p{L}\\p{N}])${word}(?![\\p{L}\\p{N}])`, 'gu');
-      return word && new RegExp(escape(word), 'g');
+      const raw = m[1] === undefined ? m[0] : m[1];
+      const word = raw.trim();
+      if (!word) return null;
+      // A space inside quotes is a word edge (also at the start or end of a cell): " pf" starts
+      // a word, "pf " ends one, " pf " is the word on its own. A single letter is always on its own.
+      const alone = /^\p{L}$/u.test(word);
+      const before = alone || /^\s/.test(raw) || (lead && i === 0) ? '(?<![\\p{L}\\p{N}])' : '';
+      const after = alone || /\s$/.test(raw) || (trail && i === all.length - 1) ? '(?![\\p{L}\\p{N}])' : '';
+      return new RegExp(before + escape(word) + after, 'gu');
     })
     .filter(Boolean);
 }
@@ -265,6 +272,7 @@ function load(bytes, tsv, orders = {}, hidden = {}) {
   showCell();
   search.value = state.q;
   allBox.checked = state.all;
+  spacesBox.checked = state.spaces;
   const { top, left } = state;
   update();
   render(); // gives the body its height, otherwise the scroll position is clamped to 0
@@ -824,6 +832,7 @@ window.addEventListener('resize', hidePick);
 
 search.addEventListener('input', () => { state.q = search.value; applySoon(); });
 allBox.addEventListener('change', () => { state.all = allBox.checked; apply(); });
+spacesBox.addEventListener('change', () => { state.spaces = spacesBox.checked; apply(); });
 filterRow.addEventListener('input', e => {
   state.f[e.target.dataset.f] = e.target.value;
   applySoon();
@@ -1244,6 +1253,8 @@ const moreMenu = $('moremenu'), helpPanel = $('help');
 const HELP = `<h2>CSV Lite help</h2>
 <h3>Search box (top)</h3>
 <p>Type words: rows must contain all of them (or any, if "Match all words" is unticked). <code>"quoted words"</code> stay together. Accents and case are ignored.</p>
+<p>A space inside quotes marks the edge of a word: <code>" pf"</code> finds words starting with "pf", <code>"pf "</code> words ending with it, <code>" pf "</code> the word on its own. A single letter is always a word on its own.</p>
+<p>Tick "Spaces count" to get the same without quotes: a space before what you type means a word starts there, a space after means it ends there. Applies to this box and the column filters.</p>
 <h3>Compare two columns in the search box</h3>
 <table>
 <tr><td><code>colA[1] = colB[1]</code></td><td>first word of column <code>colA</code> equals first word of column <code>colB</code> (use your own column names)</td></tr>
