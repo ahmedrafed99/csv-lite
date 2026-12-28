@@ -1,3 +1,11 @@
 *.vsix
 node_modules/
+target/
+dist/
+src-tauri/gen/
 .claude/
+# Only the .ico, .png and .svg icons are used; "tauri icon" makes many more.
+src-tauri/icons/*
+!src-tauri/icons/icon.ico
+!src-tauri/icons/icon.png
+!src-tauri/icons/icon.svg

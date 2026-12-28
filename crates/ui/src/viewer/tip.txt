@@ -1,0 +1,22 @@
+TEXT
+creme 50ml  →  has both, any order
+"eau de"  →  exact phrase
+!bio  →  does not contain bio
+
+EXACT
+=1  →  only 1
+!=1  →  all but 1
+
+COLUMNS
+=@name  →  same as column "name"
+!=@name  →  differs from it
+
+NUMBERS
+>5   <=5  →  compare
+>1 <10  →  between
+
+EMPTY
+=  →  empty
+!=  →  not empty
+
+Esc clears

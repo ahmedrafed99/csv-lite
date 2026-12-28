@@ -1,0 +1,26 @@
+<h2>CSV Lite help</h2>
+<h3>Search box (top)</h3>
+<p>Type words: rows must contain all of them (or any, if "Match all words" is unticked). <code>"quoted words"</code> stay together. Accents and case are ignored.</p>
+<p>A space inside quotes marks the edge of a word: <code>" pf"</code> finds words starting with "pf", <code>"pf "</code> words ending with it, <code>" pf "</code> the word on its own. A single letter is always a word on its own.</p>
+<p>Tick "Spaces count" to get the same without quotes: a space before what you type means a word starts there, a space after means it ends there. Applies to this box and the column filters.</p>
+<h3>Compare two columns in the search box</h3>
+<table>
+<tr><td><code>colA[1] = colB[1]</code></td><td>first word of column <code>colA</code> equals first word of column <code>colB</code> (use your own column names)</td></tr>
+<tr><td><code>colA[1] != colB[1]</code></td><td>the first words differ</td></tr>
+<tr><td><code>colA = colB</code></td><td>whole cells compared</td></tr>
+<tr><td><code>[n]</code></td><td>nth word, counting from 1. <code>[-1]</code> is the last word.</td></tr>
+</table>
+<p>Column names are not case-sensitive. A missing or empty word never equals anything, so <code>=</code> hides the row and <code>!=</code> shows it. The box gets a blue outline when it is read as a comparison, and red when it looks like one but a column name is unknown. Anything else is a normal text search. Works together with the column filters.</p>
+<h3>Column filters (row under the header)</h3>
+<table>
+<tr><td><code>text</code></td><td>cell contains the words</td></tr>
+<tr><td><code>&gt;0.9</code> <code>&lt;=5</code> <code>&gt;1 &lt;10</code></td><td>number conditions, all must hold</td></tr>
+<tr><td><code>distinct()</code></td><td>one row per different value of this column (the first one in the file), most common first, with the number of rows it stands for. <code>distinct(cr)</code> first keeps cells containing "cr". Also in the column's right-click menu. Clear the box to go back.</td></tr>
+<tr><td><code>=a|b</code></td><td>cell equals any of the values. Columns with few repeated values (a type, a category) show a list to tick when you click their filter.</td></tr>
+<tr><td><code>=text</code> / <code>!=text</code></td><td>cell equals / does not equal the text exactly</td></tr>
+<tr><td><code>!text</code></td><td>cell does not contain the text</td></tr>
+<tr><td><code>!=</code></td><td>cell is not empty</td></tr>
+<tr><td><code>=@column</code> / <code>!=@column</code></td><td>cell equals / differs from that column in the same row</td></tr>
+</table>
+<h3>Columns</h3>
+<p>Long cells are clipped. Right-click the top left corner and pick "Don't clip cells" to have columns fit the text on screen instead, resizing as you scroll. Drag a header edge to set a width by hand. Drag a header to reorder. Tick a header's checkbox to select columns.</p>

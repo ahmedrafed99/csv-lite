@@ -1,0 +1,11 @@
+[package]
+name = "csv-lite-table"
+version = "1.0.0"
+edition = "2021"
+
+[dependencies]
+calamine = { version = "0.41", features = ["chrono"] }
+# For formatting dates, which calamine's chrono does not turn on by itself.
+chrono = "0.4"
+csv = "1"
+encoding_rs = "0.8"

@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["crates/api", "crates/engine", "crates/table", "crates/ui", "src-tauri"]
+# The UI is built for WebAssembly by tools/build.sh, not for this machine.
+default-members = ["crates/api", "crates/engine", "crates/table", "src-tauri"]
+
+[workspace.dependencies]
+csv-lite-api = { path = "crates/api" }
+csv-lite-engine = { path = "crates/engine" }
+csv-lite-table = { path = "crates/table" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = true
+strip = true
+codegen-units = 1

@@ -1,6 +1,8 @@
 # CSV Lite
 
-Read-only table view for `.csv` and `.tsv` files. No dependencies, no build step.
+Read-only table view for `.csv` and `.tsv` files, as a VS Code extension and as a Windows desktop
+app that also opens Excel and OpenDocument files (`.xlsx`, `.xlsm`, `.xls`, `.ods`). Both run the
+same interface, written in Rust and compiled to WebAssembly.
 
 ![CSV Lite filtering a product list, with matches highlighted](https://github.com/ahmedrafed99/csv-lite/raw/HEAD/docs/screenshot.png)
 
@@ -30,11 +32,37 @@ Read-only table view for `.csv` and `.tsv` files. No dependencies, no build step
   by VS Code on `127.0.0.1` behind a secret address, so it works while VS Code is open
 - "Open as text" switches to the normal editor
 
+## Desktop app
+
+- Open a file by double-clicking it, with `+` or Ctrl+O, or by dropping it on the window
+- Ctrl+W closes a tab, Ctrl+Tab goes to the next; a tab reloads when its file changes on disk
+- Excel files show values only (no colours, merged cells or charts), one sheet at a time
+
 ## Build and install
 
-    git clone https://github.com/ahmedrafed99/csv-lite.git
-    cd csv-lite
-    npx @vscode/vsce package
-    code --install-extension csv-lite-0.13.0.vsix
+Needs Rust, Node, the Microsoft C++ build tools (for the app) and:
 
-Uninstall: `code --uninstall-extension local.csv-lite`
+    rustup target add wasm32-unknown-unknown
+    cargo install wasm-bindgen-cli --version <the wasm-bindgen version in Cargo.lock> --locked
+
+VS Code extension:
+
+    sh tools/build.sh extension
+    code --install-extension csv-lite-<version>.vsix
+
+Desktop app: `sh tools/build.sh`, then run the installer it names. To make it the default: Windows
+Settings, "Default apps", "CSV Lite".
+
+Uninstall the extension: `code --uninstall-extension local.csv-lite`
+
+## Layout
+
+- `crates/engine` search, filters, sorting and highlighting; no browser code, tested with `cargo test`
+- `crates/table` reads CSV, TSV and Excel files
+- `crates/ui` the interface: `shell.rs` is the tab bar, `viewer/` the table, `viewer/host.rs` the
+  difference between VS Code, the browser page and the app
+- `crates/api` what the interface and its hosts send each other
+- `extension.js`, `browser.js`, `pages.js` the VS Code side
+- `src-tauri` the desktop app
+
+`node tools/extension-harness.js file.csv` runs the extension in any browser, without VS Code.

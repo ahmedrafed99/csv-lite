@@ -1,3 +1,12 @@
 docs/**
 .gitignore
 *.vsix
+.claude/**
+crates/**
+src-tauri/**
+target/**
+tools/**
+media/**
+Cargo.toml
+Cargo.lock
+.gitattributes

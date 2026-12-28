@@ -2,7 +2,7 @@
 	"name": "csv-lite",
 	"displayName": "CSV Lite",
 	"description": "Fast read-only table view for CSV and TSV files",
-	"version": "0.14.0",
+	"version": "0.15.0",
 	"publisher": "local",
 	"license": "PolyForm-Noncommercial-1.0.0",
 	"repository": {

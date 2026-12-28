@@ -1,26 +1,9 @@
 const vscode = require('vscode');
 const crypto = require('crypto');
 const { createServer, LAYOUT_MESSAGES } = require('./browser');
+const { loader } = require('./pages');
 
 const PORT = 47800;
-
-// The viewer's elements, shared by the editor tab and the browser page.
-// "inBrowser" hides the buttons that only work inside VS Code.
-const markup = inBrowser => `<div id="bar">
-  <input id="search" type="search" placeholder="Search all columns">
-  <label class="option" title="Ticked: only rows containing every word. Unticked: rows with any of the words, best matches first."><input type="checkbox" id="all" checked> Match all words</label>
-  <label class="option" title="Ticked: a space before what you type means a word starts there, a space after means it ends there."><input type="checkbox" id="spaces"> Spaces count</label>
-  <span id="info">Loading…</span>
-  <button id="clear" hidden>Clear filters</button>
-  <button id="reset" hidden>Reset columns</button>
-  <button id="browser"${inBrowser ? ' hidden' : ''}>Open in browser</button>
-  <button id="astext"${inBrowser ? ' hidden' : ''}>Open as text</button>
-  <button id="more" class="plain" title="More">&#8942;</button>
-  <div id="moremenu" hidden><button id="helpitem" class="plain">Help &amp; documentation</button></div>
-</div>
-<div id="help" hidden><div id="helpbox"><button id="helpclose" class="plain" title="Close">&times;</button><div id="helptext"></div></div></div>
-<div id="frame"><div id="table"><div id="wide"><div id="sticky"><div id="head"></div><div id="filters"></div></div><div id="scroller" tabindex="0"><div id="body"></div></div></div></div><div id="vbar"><div id="thumb"></div></div></div>
-<div id="cell"></div>`;
 
 // Call "changed" when the file changes on disk (debounced).
 function watch(uri, changed) {
@@ -66,9 +49,10 @@ function browserView(context) {
 
   const read = async file => new TextDecoder().decode(await vscode.workspace.fs.readFile(file));
   const assets = async () => {
-    const media = file => read(vscode.Uri.joinPath(context.extensionUri, 'media', file));
-    const [css, script] = await Promise.all([media('viewer.css'), media('viewer.js')]);
-    return { css, script, body: markup(true) };
+    const file = name => vscode.Uri.joinPath(context.extensionUri, 'dist', name);
+    const [viewerCss, shellCss, script, program] = await Promise.all([read(file('viewer.css')), read(file('shell.css')),
+      read(file('app.js')), vscode.workspace.fs.readFile(file('app_bg.wasm'))]);
+    return { viewerCss, shellCss, script, program };
   };
 
   function add(uri, state, stamp, options) {
@@ -135,9 +119,9 @@ function activate(context) {
 
     resolveCustomEditor(document, panel) {
       const { uri } = document;
-      const media = vscode.Uri.joinPath(context.extensionUri, 'media');
+      const dist = vscode.Uri.joinPath(context.extensionUri, 'dist');
       const webview = panel.webview;
-      webview.options = { enableScripts: true, localResourceRoots: [media] };
+      webview.options = { enableScripts: true, localResourceRoots: [dist] };
 
       const send = async () => {
         try {
@@ -161,17 +145,19 @@ function activate(context) {
       const watcher = watch(uri, send);
       panel.onDidDispose(() => watcher.dispose());
 
-      const src = file => webview.asWebviewUri(vscode.Uri.joinPath(media, file));
+      const src = file => webview.asWebviewUri(vscode.Uri.joinPath(dist, file));
+      const nonce = crypto.randomBytes(16).toString('base64');
+      const page = { page: 'viewer', source: 'editor', id: 'editor', name: uri.path.split('/').pop(),
+        app: true, excel: false, stamp: 0, state: null };
       webview.html = `<!DOCTYPE html>
 <html>
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource};">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource} 'nonce-${nonce}' 'wasm-unsafe-eval'; connect-src ${webview.cspSource};">
 <link rel="stylesheet" href="${src('viewer.css')}">
 </head>
 <body>
-${markup(false)}
-<script src="${src('viewer.js')}"></script>
+${loader(page, src('app.js'), src('app_bg.wasm'), nonce)}
 </body>
 </html>`;
     }
