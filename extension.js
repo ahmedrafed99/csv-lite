@@ -1,6 +1,6 @@
 const vscode = require('vscode');
 const crypto = require('crypto');
-const { createServer } = require('./browser');
+const { createServer, LAYOUT_MESSAGES } = require('./browser');
 
 const PORT = 47800;
 
@@ -34,8 +34,10 @@ function watch(uri, changed) {
   return { dispose() { clearTimeout(timer); watcher.dispose(); } };
 }
 
-// Saved column order and hidden columns, keyed by the file's header row.
+// Saved column order and hidden columns, keyed by the file's header row,
+// and "Don't clip cells", which applies to every file.
 function saveLayout(context, msg) {
+  if (msg.type === 'fit') return context.globalState.update('fit', msg.on);
   const [store, value] = msg.type === 'hidden' ? ['hidden', msg.hidden] : ['orders', msg.order];
   const all = { ...context.globalState.get(store, {}) };
   if (value) all[msg.key] = value;
@@ -46,6 +48,7 @@ function saveLayout(context, msg) {
 const layout = context => ({
   orders: context.globalState.get('orders', {}),
   hidden: context.globalState.get('hidden', {}),
+  fit: context.globalState.get('fit', false),
 });
 
 // The browser page: its server, and the files shown as tabs in it. The token, port and
@@ -149,7 +152,7 @@ function activate(context) {
 
       webview.onDidReceiveMessage(msg => {
         if (msg.type === 'ready') send();
-        if (msg.type === 'order' || msg.type === 'hidden') saveLayout(context, msg);
+        if (LAYOUT_MESSAGES.includes(msg.type)) saveLayout(context, msg);
         if (msg.type === 'openAsText') vscode.commands.executeCommand('vscode.openWith', uri, 'default');
         if (msg.type === 'copy') vscode.env.clipboard.writeText(msg.text);
         if (msg.type === 'openInBrowser') browser.openFile(uri, msg).catch(report);

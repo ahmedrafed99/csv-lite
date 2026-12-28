@@ -245,7 +245,7 @@ function decode(bytes) {
   catch { return new TextDecoder('windows-1252').decode(bytes); } // Excel exports
 }
 
-function load(bytes, tsv, orders = {}, hidden = {}) {
+function load(bytes, tsv, orders = {}, hidden = {}, fit = false) {
   const text = decode(bytes);
   const all = parse(text, tsv ? '\t' : detectDelimiter(text));
   header = all.shift() || [];
@@ -263,9 +263,9 @@ function load(bytes, tsv, orders = {}, hidden = {}) {
   chosen.clear();
   filterRow.replaceChildren(); // rebuilt by renderHead
 
-  // Size columns from a sample of rows.
   manual.clear();
-  widths = header.map((h, c) => fitWidth(c, []));
+  fitCells = fit;
+  widths = header.map((h, c) => sampleWidth(c));
   numWidth = numFit(rows.length);
   findChoices();
   selected = null;
@@ -441,18 +441,31 @@ function renderFilters() {
   });
 }
 
-// Columns fit the text currently on screen (up to MAX_COL); scrolling to longer text widens them.
+// Columns are sized from a sample of rows and longer text is clipped. With "Don't clip cells"
+// they instead fit the text currently on screen; scrolling to longer text widens them.
 // A column the user resized by hand keeps its width.
-const MAX_COL = 1200;
+const MAX_CLIPPED = 360, MAX_COL = 1200, SAMPLE = 200;
+let fitCells = false;
 const manual = new Set();
 const measurer = document.createElement('canvas').getContext('2d');
-function fitWidth(c, cells) {
+function fitWidth(c, cells, max = MAX_COL) {
   measurer.font = getComputedStyle(document.body).font;
   let px = measurer.measureText(header[c] + ' ▼').width + 24; // header + sort arrow + resize handle
   // Character count is a cheap proxy for pixel width: only measure the longest few.
   const longest = cells.slice().sort((x, y) => y.length - x.length).slice(0, 3);
   for (const v of longest) px = Math.max(px, measurer.measureText(v).width + 16);
-  return Math.min(MAX_COL, Math.max(60, Math.ceil(px)));
+  return Math.min(max, Math.max(60, Math.ceil(px)));
+}
+
+const sampleWidth = c => fitWidth(c, rows.slice(0, SAMPLE).map(r => r[c] || ''), MAX_CLIPPED);
+
+function setFitCells(on) {
+  fitCells = on;
+  vscode.postMessage({ type: 'fit', on });
+  widths = widths.map((w, c) => manual.has(c) ? w : sampleWidth(c));
+  renderHead();
+  render(); // widens to the rows on screen when fitting
+  save();
 }
 
 // The # column fits the largest row number on screen (digits plus room for the copy button).
@@ -474,7 +487,7 @@ function render() {
   }
   const last = Math.min(view.length, first + count);
   let refit = false;
-  for (const c of shown()) {
+  for (const c of fitCells ? shown() : []) {
     if (manual.has(c)) continue;
     const cells = [];
     for (let k = first; k < last; k++) cells.push(rows[view[k]][c] || '');
@@ -1212,6 +1225,14 @@ head.addEventListener('change', e => {
   renderHead();
 });
 head.addEventListener('contextmenu', e => {
+  // The top left corner holds the options for the whole table.
+  if (e.target.closest('.num')) {
+    e.preventDefault();
+    menu.replaceChildren();
+    addItem(`${fitCells ? '✓ ' : ''}Don't clip cells`, () => setFitCells(!fitCells));
+    openMenu(e.clientX, e.clientY);
+    return;
+  }
   const th = e.target.closest('.th');
   if (!th) return;
   e.preventDefault();
@@ -1275,7 +1296,7 @@ const HELP = `<h2>CSV Lite help</h2>
 <tr><td><code>=@column</code> / <code>!=@column</code></td><td>cell equals / differs from that column in the same row</td></tr>
 </table>
 <h3>Columns</h3>
-<p>Columns fit the text currently on screen and resize as you scroll. Drag a header edge to set a width by hand. Drag a header to reorder. Tick a header's checkbox to select columns.</p>`;
+<p>Long cells are clipped. Right-click the top left corner and pick "Don't clip cells" to have columns fit the text on screen instead, resizing as you scroll. Drag a header edge to set a width by hand. Drag a header to reorder. Tick a header's checkbox to select columns.</p>`;
 $('helptext').innerHTML = HELP;
 const closeHelp = () => { helpPanel.hidden = true; };
 $('more').addEventListener('click', e => { e.stopPropagation(); moreMenu.hidden = !moreMenu.hidden; });
@@ -1295,7 +1316,7 @@ $('browser').addEventListener('click', () => {
 
 window.addEventListener('message', ({ data }) => {
   if (data.type === 'data') {
-    try { load(data.bytes, data.tsv, data.orders, data.hidden); }
+    try { load(data.bytes, data.tsv, data.orders, data.hidden, data.fit); }
     catch (err) { info.textContent = 'Could not read file: ' + err.message; }
   }
   if (data.type === 'error') info.textContent = data.message;

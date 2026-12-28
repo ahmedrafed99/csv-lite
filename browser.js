@@ -6,6 +6,9 @@ const http = require('http');
 const json = value => JSON.stringify(value).replace(/</g, '\\u003c');
 const escapeHtml = s => s.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 
+// The viewer's messages that change the saved layout.
+const LAYOUT_MESSAGES = ['order', 'hidden', 'fit'];
+
 // Runs in a tab's frame, before viewer.js: answers it the way the extension would.
 function standIn(page) {
   const key = 'csv-lite:' + page.id;
@@ -30,7 +33,7 @@ function standIn(page) {
     },
     postMessage: msg => {
       if (msg.type === 'ready') send();
-      if (msg.type === 'order' || msg.type === 'hidden') {
+      if (page.layoutMessages.includes(msg.type)) {
         fetch('layout', { method: 'POST', body: JSON.stringify(msg) });
       }
       if (msg.type === 'copy') navigator.clipboard.writeText(msg.text);
@@ -154,7 +157,7 @@ const SHELL = `<div id="tabs"></div>
 <script>(${tabs})();</script>`;
 
 // assets(): { css, script, body } of the viewer. read(id): the file's bytes.
-// layout(): saved column orders and hidden columns. saveLayout(msg), closed(id): tell the extension.
+// layout(): the saved layout. saveLayout(msg), closed(id): tell the extension.
 function createServer({ token, assets, read, layout, saveLayout, closed }) {
   const files = new Map(); // id -> { id, name, path, tsv, state, stamp }
   const clients = new Set(), waiting = new Set();
@@ -206,7 +209,7 @@ function createServer({ token, assets, read, layout, saveLayout, closed }) {
       const { css, script, body } = await assets();
       const { id, tsv, state, stamp } = file;
       return reply(200, 'text/html; charset=utf-8', page(file.name, theme, css, `${body}
-<script>(${standIn})(${json({ id, tsv, state, stamp })});</script>
+<script>(${standIn})(${json({ id, tsv, state, stamp, layoutMessages: LAYOUT_MESSAGES })});</script>
 <script>${script.replace(/<\/script/gi, '<\\/script')}</script>`));
     }
     reply(404, 'text/plain', 'Not found');
@@ -252,4 +255,4 @@ function createServer({ token, assets, read, layout, saveLayout, closed }) {
   };
 }
 
-module.exports = { createServer };
+module.exports = { createServer, LAYOUT_MESSAGES };

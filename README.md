@@ -2,7 +2,7 @@
 
 Read-only table view for `.csv` and `.tsv` files. No dependencies, no build step.
 
-![CSV Lite filtering a product list, with matches highlighted](docs/screenshot.png)
+![CSV Lite filtering a product list, with matches highlighted](https://github.com/ahmedrafed99/csv-lite/raw/HEAD/docs/screenshot.png)
 
 - Detects `,` `;` tab and `|` delimiters; reads UTF-8 and Windows-1252
 - Search and filters match all the words you type, in any order; `"quotes"` keep a phrase
@@ -15,6 +15,8 @@ Read-only table view for `.csv` and `.tsv` files. No dependencies, no build step
   `>1 <10` range, `=` empty, `!=` not empty. Accents and case are ignored; matches are highlighted
 - Typing `@` in a column filter suggests column names (arrows, then Enter, Tab or click)
 - Search all columns (Ctrl+F), click a header to sort, drag its edge to resize
+- Long cells are clipped; right-click the top left corner and pick "Don't clip cells" to have
+  columns fit the text on screen instead
 - Right-click a header to hide its column. Hover a header for a checkbox: tick some, then pick
   "Select all left" or "right" and Hide. "N hidden" in the toolbar brings them back
 - Drag a header to move its column (Esc cancels); "Reset columns" restores the file order.
